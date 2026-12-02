@@ -1,0 +1,18 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+node_modules/
+.next/
+*.log
+data/
+pgdata/
+miniodata/
+.pytest_cache/
+.DS_Store
+# Datos reales de clientes: NUNCA al repo
+uploads_locales/
+*.xlsx
+*.txt
+!corpus/**/*.txt

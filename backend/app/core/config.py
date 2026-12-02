@@ -1,0 +1,58 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = BACKEND_DIR.parent
+ENV_FILE = REPO_ROOT / ".env"
+
+
+class Settings(BaseSettings):
+    """Configuración leída de variables de entorno y del `.env` de la raíz."""
+
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE,
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    app_name: str = "CHULLPI API"
+    environment: str = "development"
+    debug: bool = False
+
+    # PostgreSQL: el dueño solo migra; la app usa el rol sin BYPASSRLS.
+    postgres_user: str = "chullpi"
+    postgres_password: str = "chullpi"
+    postgres_db: str = "chullpi"
+    database_url_owner: str = (
+        "postgresql+asyncpg://chullpi:chullpi@localhost:5432/chullpi"
+    )
+    database_url_app: str = (
+        "postgresql+asyncpg://chullpi_app:chullpi_app_pw@localhost:5432/chullpi"
+    )
+
+    redis_url: str = "redis://localhost:6379/0"
+
+    s3_endpoint: str = "http://localhost:9000"
+    s3_access_key: str = "chullpi"
+    s3_secret_key: str = "chullpi123"
+    s3_bucket: str = "chullpi-archivos"
+
+    jwt_secret: str = "cambiar-esto-por-un-secreto-largo"
+    jwt_expire_minutes: int = 60
+
+    llm_provider: str = "ollama"
+    llm_model: str = "qwen2.5:3b"
+    embed_provider: str = "ollama"
+    embed_model: str = "nomic-embed-text"
+    ollama_url: str = "http://localhost:11434"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()
