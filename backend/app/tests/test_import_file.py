@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from decimal import Decimal
 from pathlib import Path
+from typing import BinaryIO
+from uuid import uuid4
 
 import httpx
 from sqlalchemy import text
@@ -14,6 +16,7 @@ from app.api import cargas
 from app.core.config import settings
 from app.core.db import engine as app_engine
 from app.core.storage import LocalFileStorage
+from app.ingestion.models import NormalizedComprobante
 from app.ingestion.registry import register_importer, unregister_importer
 from app.main import app
 from app.tests.fake_importer import FakeImporter
@@ -131,3 +134,131 @@ def test_carga_worker_fakeimporter_end_to_end(tmp_path: Path) -> None:
         asyncio.run(run())
     finally:
         asyncio.run(app_engine.dispose())
+
+
+class RaisingImporter:
+    def parse(self, file: BinaryIO) -> list[NormalizedComprobante]:
+        raise RuntimeError("importer exploded test")
+
+
+async def _insert_carga_para_worker(
+    owner_engine,
+    storage: LocalFileStorage,
+    carga_id,
+    key: str,
+) -> None:
+    storage.save(key, b"datos")
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                """
+                INSERT INTO carga (
+                    id, empresa_id, anio_mes, tipo, storage_key, sha256, estado
+                )
+                VALUES (
+                    :id, :empresa_id, '202611', 'RCE_TXT', :key,
+                    :sha256, 'pendiente'
+                )
+                """
+            ),
+            {
+                "id": carga_id,
+                "empresa_id": EMPRESA_A,
+                "key": key,
+                "sha256": "0" * 64,
+            },
+        )
+
+
+def test_importer_exception_no_propaga_y_marca_error(tmp_path: Path) -> None:
+    async def run() -> None:
+        await seed()
+        storage = LocalFileStorage(tmp_path / "uploads")
+        original_task_storage = tasks.get_storage
+        tasks.get_storage = lambda: storage
+
+        carga_id = uuid4()
+        key = f"{EMPRESA_A}/202611/{carga_id}"
+        owner_engine = create_async_engine(settings.database_url_owner)
+        try:
+            await _insert_carga_para_worker(owner_engine, storage, carga_id, key)
+            register_importer("RCE_TXT", RaisingImporter())
+
+            await import_file({}, str(carga_id))  # no debe propagar
+
+            async with owner_engine.begin() as conn:
+                carga = (
+                    await conn.execute(
+                        text(
+                            "SELECT estado, filas_ok, filas_error, errores "
+                            "FROM carga WHERE id = :id"
+                        ),
+                        {"id": carga_id},
+                    )
+                ).mappings().one()
+                assert carga["estado"] == "error"
+                assert carga["filas_ok"] == 0
+                assert carga["filas_error"] == 1
+                assert "importer exploded test" in str(carga["errores"])
+                count = (
+                    await conn.execute(
+                        text("SELECT count(*) FROM comprobante WHERE carga_id = :id"),
+                        {"id": carga_id},
+                    )
+                ).scalar_one()
+                assert count == 0
+
+                await conn.execute(text("DELETE FROM carga WHERE id = :id"), {"id": carga_id})
+        finally:
+            tasks.get_storage = original_task_storage
+            unregister_importer("RCE_TXT")
+            await owner_engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_import_file_dos_veces_no_duplica(tmp_path: Path) -> None:
+    async def run() -> None:
+        await seed()
+        storage = LocalFileStorage(tmp_path / "uploads")
+        original_task_storage = tasks.get_storage
+        tasks.get_storage = lambda: storage
+
+        carga_id = uuid4()
+        key = f"{EMPRESA_A}/202611/{carga_id}"
+        owner_engine = create_async_engine(settings.database_url_owner)
+        try:
+            await _insert_carga_para_worker(owner_engine, storage, carga_id, key)
+            register_importer("RCE_TXT", FakeImporter())
+
+            await import_file({}, str(carga_id))
+            await import_file({}, str(carga_id))
+
+            async with owner_engine.begin() as conn:
+                count = (
+                    await conn.execute(
+                        text("SELECT count(*) FROM comprobante WHERE carga_id = :id"),
+                        {"id": carga_id},
+                    )
+                ).scalar_one()
+                assert count == 1
+                carga = (
+                    await conn.execute(
+                        text(
+                            "SELECT estado, filas_ok, filas_error FROM carga WHERE id = :id"
+                        ),
+                        {"id": carga_id},
+                    )
+                ).mappings().one()
+                assert carga["estado"] == "procesada"
+                assert carga["filas_ok"] == 1
+                assert carga["filas_error"] == 0
+
+                await conn.execute(text("DELETE FROM comprobante WHERE carga_id = :id"), {"id": carga_id})
+                await conn.execute(text("DELETE FROM carga WHERE id = :id"), {"id": carga_id})
+        finally:
+            tasks.get_storage = original_task_storage
+            unregister_importer("RCE_TXT")
+            await owner_engine.dispose()
+
+    asyncio.run(run())

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { API_URL } from "@/lib/api";
@@ -116,9 +117,17 @@ export default function MisEmpresasPage() {
                     {empresa.regimen ? ` · ${empresa.regimen}` : ""}
                   </p>
                 </div>
-                <span className="text-xs font-medium uppercase tracking-wide text-zinc-500">
-                  {empresa.activo ? "activa" : "inactiva"}
-                </span>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+                    {empresa.activo ? "activa" : "inactiva"}
+                  </span>
+                  <Link
+                    href={`/empresas/${empresa.id}/cargas`}
+                    className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium text-zinc-950 hover:bg-zinc-100"
+                  >
+                    Cargas
+                  </Link>
+                </div>
               </div>
             </li>
           ))}

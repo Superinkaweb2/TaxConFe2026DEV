@@ -161,7 +161,7 @@ async def import_file(ctx: dict[str, Any], carga_id: UUID | str) -> None:
         async with conn.transaction():
             carga = await conn.fetchrow(
                 """
-                SELECT id, empresa_id, anio_mes, tipo, storage_key
+                SELECT id, empresa_id, anio_mes, tipo, storage_key, estado
                 FROM carga
                 WHERE id = $1
                 """,
@@ -174,9 +174,27 @@ async def import_file(ctx: dict[str, Any], carga_id: UUID | str) -> None:
             anio_mes = str(carga["anio_mes"]).strip()
             tipo = str(carga["tipo"])
             storage_key = str(carga["storage_key"])
+            estado_actual = str(carga["estado"])
             origen_default = _origen_for_tipo(tipo)
 
             await _set_local_empresa_ids(conn, empresa_id)
+
+            # Idempotencia: una carga procesada no se vuelve a insertar.
+            if estado_actual == "procesada":
+                logger.info("carga %s ya procesada; no-op", carga_uuid)
+                return
+
+            # No reentrada concurrente mientras otro worker está procesando.
+            if estado_actual == "procesando":
+                logger.info("carga %s ya procesando; no-op", carga_uuid)
+                return
+
+            # `pendiente`/`error`: eliminar restos antes de reinsertar, en la misma transacción.
+            await conn.execute(
+                "DELETE FROM comprobante WHERE carga_id = $1",
+                carga_uuid,
+            )
+
             await _update_carga(
                 conn,
                 carga_id=carga_uuid,

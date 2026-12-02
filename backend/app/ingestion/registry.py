@@ -20,3 +20,11 @@ def get_importer(tipo: str) -> Importer:
 
 def unregister_importer(tipo: str) -> None:
     IMPORTERS.pop(tipo, None)
+
+
+def register_real_importers() -> None:
+    """Registra importers reales al arrancar; `FakeImporter` no es de produccion."""
+    from app.ingestion.real_importers import REAL_IMPORTERS
+
+    for tipo, importer in REAL_IMPORTERS.items():
+        register_importer(tipo, importer)
