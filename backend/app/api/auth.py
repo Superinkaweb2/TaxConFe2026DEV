@@ -57,6 +57,10 @@ def _unauthorized() -> HTTPException:
 def _bearer_token(request: Request) -> str:
     authorization = request.headers.get("Authorization")
     if not authorization:
+        # EventSource del navegador no puede enviar header Authorization.
+        token = request.query_params.get("access_token")
+        if token:
+            return token
         raise _unauthorized()
     parts = authorization.split(" ", 1)
     if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:

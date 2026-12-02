@@ -23,6 +23,7 @@ dependencies = [
     "python-jose[cryptography]>=3.3",
     "passlib[bcrypt]>=1.7",
     "pyotp>=2.9",
+    "python-multipart>=0.0.20",
     "httpx>=0.28",
     "pytest>=8.3",
 ]
