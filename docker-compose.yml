@@ -1,0 +1,25 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: chullpi
+      POSTGRES_PASSWORD: chullpi
+      POSTGRES_DB: chullpi
+    ports: ["5432:5432"]
+    command: ["postgres", "-c", "shared_buffers=256MB"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", ""]
+    ports: ["6379:6379"]
+  minio:
+    image: minio/minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: chullpi
+      MINIO_ROOT_PASSWORD: chullpi123
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+volumes:
+  pgdata: {}
+  miniodata: {}

@@ -1,0 +1,58 @@
+# Tareas para OpenCode
+
+Uso: pega al agente UNA tarea a la vez, tal como está escrita. No pases a la siguiente hasta que la aceptación pase.
+Plantilla de prompt: `Lee AGENTS.md. Ejecuta SOLO la tarea T1.x de docs/TAREAS.md. Usa la sección indicada de docs/DISENO.md. Al terminar, corre la aceptación y muéstrame el resultado.`
+
+## Avisos sobre el SQL de docs/DISENO.md (correcciones obligatorias)
+- Agregar `CREATE EXTENSION IF NOT EXISTS citext;` (se usa en `usuario.email`).
+- `comprobante` es particionada por HASH(empresa_id): hay que crear las 16 particiones (`MODULUS 16, REMAINDER 0..15`).
+- `bitacora` es particionada por rango de `ts`: crear una partición DEFAULT más particiones mensuales.
+- RLS no aplica al superusuario ni al dueño de la tabla: usar `ALTER TABLE ... FORCE ROW LEVEL SECURITY` y un rol `chullpi_app` sin BYPASSRLS.
+
+## DÍA 1 — Cimientos
+
+**T1.1 Esqueleto del backend** (DISENO §5)
+Crear `backend/` con `pyproject.toml` (dependencias de §5), carpetas `app/{core,api,ingestion,engine,alerts,rag,workers,tests}` con `__init__.py`, `app/main.py` con `GET /health`, y `app/core/config.py` (pydantic-settings leyendo `.env`).
+Aceptación: `uvicorn app.main:app` arranca y `GET /health` devuelve `{"ok": true}`; `pytest` corre un test de health.
+
+**T1.2 Base de datos y Alembic async** (§2)
+Conexión asyncpg en `app/core/db.py` y Alembic configurado para usar `DATABASE_URL_OWNER`.
+Aceptación: con `docker compose up -d`, `alembic current` conecta sin error.
+
+**T1.3 Migración 0001: base** (§2.1)
+Extensiones (`vector`, `pg_trgm`, `unaccent`, `citext`), enums y tablas `empresa`, `usuario`, `membresia`, `periodo`.
+Aceptación: `alembic upgrade head` y `alembic downgrade -1` funcionan.
+
+**T1.4 Migración 0002: operación** (§2.1)
+`carga`, `comprobante` (16 particiones hash), `padron_sunat`, `regla`, `alerta`, `calculo_run`, `casilla_valor`, `bitacora` (partición default + mensuales), `comunicacion_borrador`.
+Aceptación: upgrade/downgrade funcionan; test que inserta en `comprobante` y verifica que cae en una partición.
+
+**T1.5 Migración 0003: RAG** (§2.2)
+`fuente_normativa`, `fuente_chunk` (índices HNSW y GIN), `consulta_ia`.
+Aceptación: upgrade/downgrade funcionan; `\d fuente_chunk` muestra ambos índices.
+
+**T1.6 Rol de app y RLS** (§2.1, AGENTS regla 3)
+Crear rol `chullpi_app` (sin BYPASSRLS, con permisos DML; sin UPDATE/DELETE en `bitacora`). Habilitar y FORZAR RLS con política por `app.empresa_ids` en todas las tablas con `empresa_id`.
+Aceptación: test que, conectado como `chullpi_app` con `app.empresa_ids` = empresa A, NO ve filas de la empresa B, y sin la variable no ve nada.
+
+**T1.7 Datos semilla**
+Script `backend/scripts/seed.py`: 9 empresas ficticias (RUC de prueba), usuarios de ejemplo (admin FF, especialista, revisor, cliente) con membresías.
+Aceptación: se ejecuta dos veces sin duplicar.
+
+**T1.8 Autenticación y RBAC**
+`POST /auth/login` (JWT), dependencia que carga las empresas del usuario y hace `SET LOCAL app.empresa_ids` por request, decoradores por rol, y campo/hook de MFA TOTP (pyotp) sin forzarlo aún.
+Aceptación: tests: cliente no puede ver otra empresa; especialista no puede aprobar; revisor sí.
+
+**T1.9 Frontend base**
+`frontend/` con Next.js + Tailwind, página de login que consume `/auth/login`, y lista de "Mis empresas".
+Aceptación: iniciar sesión con un usuario semilla y ver solo sus empresas.
+
+## DÍAS 2 a 7 (resumen)
+- **Día 2:** carga de archivos + worker import + parsers SIRE (RCE/RVIE) y Contanet.
+- **Día 3:** reglas de cruce, validaciones contra padrón, alertas roja/ámbar/verde.
+- **Día 4:** cálculo PDT 621 con traza por casilla.
+- **Día 5:** PDT 617, retenciones a no domiciliados, prorrata, orden de imputación.
+- **Día 6:** pipeline RAG (ingesta, recuperador híbrido, validador de citas, `/chat`).
+- **Día 7:** chat en la UI, borradores con aprobación, flujo especialista→revisor, pruebas end-to-end.
+
+Las tareas detalladas de cada día las redacta Claude (con los formatos reales de archivos y fórmulas de casillas) al llegar a ese día.
