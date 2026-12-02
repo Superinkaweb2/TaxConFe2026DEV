@@ -35,6 +35,9 @@ class Settings(BaseSettings):
 
     redis_url: str = "redis://localhost:6379/0"
 
+    storage_backend: str = "local"
+    storage_local_dir: str = "data/uploads"
+
     s3_endpoint: str = "http://localhost:9000"
     s3_access_key: str = "chullpi"
     s3_secret_key: str = "chullpi123"

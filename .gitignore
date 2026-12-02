@@ -13,6 +13,7 @@ miniodata/
 .DS_Store
 # Datos reales de clientes: NUNCA al repo
 uploads_locales/
+muestras/
 *.xlsx
 *.txt
 !corpus/**/*.txt
