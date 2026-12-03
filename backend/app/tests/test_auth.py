@@ -42,11 +42,11 @@ async def _crear_alerta(empresa_id: str) -> int:
                     """
                     INSERT INTO alerta (
                         empresa_id, anio_mes, regla_codigo, regla_version,
-                        severidad, estado, detalle
+                        severidad, estado, detalle, clave
                     )
                     VALUES (
                         :empresa_id, '202611', 'TEST_APROBACION', 1,
-                        'ambar', 'abierta', '{"origen":"test"}'
+                        'ambar', 'abierta', '{"origen":"test"}', 'test'
                     )
                     RETURNING id
                     """

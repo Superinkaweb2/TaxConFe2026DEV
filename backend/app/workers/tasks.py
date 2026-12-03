@@ -19,6 +19,17 @@ from app.ingestion.registry import get_importer
 
 logger = logging.getLogger(__name__)
 
+
+async def run_cruces(ctx: dict[str, Any], empresa_id: UUID | str, anio_mes: str) -> None:
+    """ARQ `run_cruces(empresa_id,anio_mes)`; pesado fuera de la API."""
+    from app.engine.runner import run_cruces as run_cruces_engine
+
+    try:
+        await run_cruces_engine(empresa_id, anio_mes)
+    except Exception:
+        # Un job no debe tumbar el worker; el detalle queda en logs.
+        logger.exception("error en run_cruces %s %s", empresa_id, anio_mes)
+
 COPY_BATCH_SIZE = 1000
 
 COMPROBANTE_COLUMNS = [
