@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.core.storage import get_storage
 from app.ingestion.models import NormalizedComprobante
 from app.ingestion.registry import get_importer
+from app.workers.queue import enqueue_run_cruces
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +176,7 @@ async def import_file(
     carga_uuid = UUID(str(carga_id))
     empresa_uuid = UUID(str(empresa_id))
     conn: asyncpg.Connection | None = None
+    encolar_cruces = False
 
     try:
         conn = await asyncpg.connect(_app_dsn())
@@ -328,6 +330,37 @@ async def import_file(
                 filas_error=filas_error,
                 errores=errors,
             )
+
+            # RCE + ERP procesadas: el cruce ya puede correr. Se encola fuera
+            # de la transacción para que el job vea la carga confirmada.
+            procesadas = await conn.fetchrow(
+                """
+                SELECT
+                    bool_or(tipo = 'RCE_TXT') AS rce,
+                    bool_or(tipo = 'CONTANET_XLSX') AS erp
+                FROM carga
+                WHERE empresa_id = $1
+                  AND anio_mes = $2
+                  AND estado = 'procesada'
+                """,
+                empresa_uuid,
+                anio_mes,
+            )
+            encolar_cruces = bool(
+                procesadas
+                and procesadas["rce"]
+                and procesadas["erp"]
+            )
+
+        if encolar_cruces:
+            try:
+                await enqueue_run_cruces(empresa_uuid, anio_mes)
+            except Exception:  # Redis caído no debe marcar la carga como error
+                logger.exception(
+                    "no se pudo encolar run_cruces %s %s",
+                    empresa_uuid,
+                    anio_mes,
+                )
 
         logger.info("carga %s procesada", carga_uuid)
     except Exception as exc:  # noqa: BLE001 - un archivo no debe tumbar ARQ
