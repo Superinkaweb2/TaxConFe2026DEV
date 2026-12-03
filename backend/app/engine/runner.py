@@ -102,8 +102,9 @@ async def _upsert_alerta(session: AsyncSession, empresa_id: UUID, anio_mes: str,
                 regla_version = EXCLUDED.regla_version,
                 severidad = EXCLUDED.severidad,
                 detalle = EXCLUDED.detalle,
-                run_id = EXCLUDED.run_id
-            WHERE alerta.estado = 'abierta'
+                run_id = EXCLUDED.run_id,
+                estado = 'abierta'
+            WHERE alerta.estado IN ('abierta', 'obsoleta')
             """
         ),
         {

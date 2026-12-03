@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import settings
+from app.core.db import engine as app_engine
 from app.engine.base import AlertaDraft, Contexto, Severidad
 from app.engine.registry import REGISTRY, register
 from app.engine.runner import run_cruces
@@ -144,5 +147,166 @@ def test_runner_toy_idempotencia_carga_corregida_y_base_legal_null() -> None:
         finally:
             REGISTRY.clear(); REGISTRY.update(saved_registry)
             await owner.dispose()
+            await app_engine.dispose()
 
     asyncio.run(run())
+
+
+class ToyReopen:
+    codigo = "TOY_REOPEN"
+    version = 1
+    descripcion = "Alerta de juguete solo si el total es 100.00"
+    severidad_default: Severidad = "ambar"
+
+    def evaluar(self, contexto: Contexto) -> list[AlertaDraft]:
+        for comprobante in contexto.comprobantes:
+            if comprobante.total is not None and Decimal(str(comprobante.total)) == Decimal("100.00"):
+                return [
+                    AlertaDraft(
+                        regla_codigo=self.codigo,
+                        regla_version=self.version,
+                        clave="reopen",
+                        severidad=self.severidad_default,
+                        detalle={"total": str(comprobante.total), "comprobante_id": comprobante.id},
+                    )
+                ]
+        return []
+
+
+def test_runner_reabre_alerta_obsoleta_y_no_toca_en_revision() -> None:
+    """T3.1b: una alerta obsoleta que vuelve a cumplirse se reabre."""
+
+    async def run() -> None:
+        await seed()
+        owner = create_async_engine(settings.database_url_owner)
+        saved_registry = dict(REGISTRY)
+        cargas: list[UUID] = []
+        try:
+            async with owner.begin() as conn:
+                await _limpiar_periodo(conn)
+
+            REGISTRY.clear()
+            register(ToyReopen())
+
+            async def _agregar_carga(creado_en: datetime, total: str, key: str) -> None:
+                carga_id = uuid4()
+                cargas.append(carga_id)
+                async with owner.begin() as conn:
+                    await conn.execute(
+                        text(
+                            """
+                            INSERT INTO carga (id,empresa_id,anio_mes,tipo,storage_key,sha256,estado,creado_en)
+                            VALUES (:id,:emp,'202612','RCE_TXT',:key,:sha,'procesada',:creado)
+                            """
+                        ),
+                        {
+                            "id": carga_id,
+                            "emp": EMPRESA,
+                            "key": key,
+                            "sha": key * 64,
+                            "creado": creado_en,
+                        },
+                    )
+                    await conn.execute(
+                        text(
+                            """
+                            INSERT INTO comprobante (empresa_id,anio_mes,origen,libro,tipo_cp,carga_id,clave_cruce,total)
+                            VALUES (:emp,'202612','RCE','C','01',:carga,:clave,:total)
+                            """
+                        ),
+                        {"emp": EMPRESA, "carga": carga_id, "clave": key, "total": total},
+                    )
+
+            await _agregar_carga(datetime(2026, 12, 1, 10, tzinfo=timezone.utc), "100.00", "a")
+            await run_cruces(EMPRESA, "202612")
+            async with owner.begin() as conn:
+                estado = (await conn.execute(_estado_alerta_sql(), {"e": EMPRESA})).scalar_one()
+            assert estado == "abierta"
+
+            # Carga corregida: la alerta deja de cumplirse y queda obsoleta.
+            await _agregar_carga(datetime(2026, 12, 2, 10, tzinfo=timezone.utc), "200.00", "b")
+            await run_cruces(EMPRESA, "202612")
+            async with owner.begin() as conn:
+                estado = (await conn.execute(_estado_alerta_sql(), {"e": EMPRESA})).scalar_one()
+            assert estado == "obsoleta"
+
+            # Vuelve la carga original: la misma clave se reabre.
+            await _agregar_carga(datetime(2026, 12, 3, 10, tzinfo=timezone.utc), "100.00", "c")
+            await run_cruces(EMPRESA, "202612")
+            async with owner.begin() as conn:
+                row = (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT estado, detalle->>'total'
+                            FROM alerta
+                            WHERE empresa_id=:e AND anio_mes='202612' AND regla_codigo='TOY_REOPEN'
+                            """
+                        ),
+                        {"e": EMPRESA},
+                    )
+                ).one()
+            assert row[0] == "abierta"
+            assert row[1] == "100.00"
+
+            # Una alerta en revisión no se toca, ni siquiera si deja de cumplirse.
+            async with owner.begin() as conn:
+                await conn.execute(
+                    text(
+                        "UPDATE alerta SET estado='en_revision' "
+                        "WHERE empresa_id=:e AND anio_mes='202612' AND regla_codigo='TOY_REOPEN'"
+                    ),
+                    {"e": EMPRESA},
+                )
+            await _agregar_carga(datetime(2026, 12, 4, 10, tzinfo=timezone.utc), "200.00", "d")
+            await run_cruces(EMPRESA, "202612")
+            async with owner.begin() as conn:
+                estado = (await conn.execute(_estado_alerta_sql(), {"e": EMPRESA})).scalar_one()
+            assert estado == "en_revision"
+        finally:
+            async with owner.begin() as conn:
+                await _limpiar_periodo(conn)
+                await conn.execute(text("DELETE FROM regla WHERE codigo='TOY_REOPEN'"))
+            REGISTRY.clear()
+            REGISTRY.update(saved_registry)
+            await owner.dispose()
+            await app_engine.dispose()
+
+    asyncio.run(run())
+
+
+def _estado_alerta_sql():
+    return text(
+        "SELECT estado FROM alerta "
+        "WHERE empresa_id=:e AND anio_mes='202612' AND regla_codigo='TOY_REOPEN'"
+    )
+
+
+async def _limpiar_periodo(conn) -> None:
+    await conn.execute(
+        text(
+            """
+            DELETE FROM bitacora
+            WHERE accion='cruce_run'
+              AND entidad_id IN (
+                  SELECT id::text FROM cruce_run
+                  WHERE empresa_id=:e AND anio_mes='202612'
+              )
+            """
+        ),
+        {"e": EMPRESA},
+    )
+    await conn.execute(text("DELETE FROM alerta WHERE empresa_id=:e AND anio_mes='202612'"), {"e": EMPRESA})
+    await conn.execute(text("DELETE FROM cruce_run WHERE empresa_id=:e AND anio_mes='202612'"), {"e": EMPRESA})
+    await conn.execute(
+        text(
+            """
+            DELETE FROM comprobante
+            WHERE carga_id IN (
+                SELECT id FROM carga WHERE empresa_id=:e AND anio_mes='202612'
+            )
+            """
+        ),
+        {"e": EMPRESA},
+    )
+    await conn.execute(text("DELETE FROM carga WHERE empresa_id=:e AND anio_mes='202612'"), {"e": EMPRESA})
