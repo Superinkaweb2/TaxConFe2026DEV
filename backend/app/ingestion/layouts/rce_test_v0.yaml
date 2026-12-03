@@ -1,0 +1,36 @@
+nombre: rce_test_v0
+tipo: RCE_TXT
+libro: C
+origen: RCE
+separador: "|"
+formato_fecha: "%d/%m/%Y"
+filas_cabecera: 0
+formato: txt
+columnas:
+  "0": extra_empresa_ruc
+  "1": extra_empresa_razon_social
+  "2": anio_mes
+  "3": extra_identificador
+  "4": fecha_emision
+  "5": extra_fecha_vencimiento
+  "6": tipo_cp
+  "7": serie
+  "8": numero
+  "10": extra_tipo_doc_contraparte
+  "11": ruc_contraparte
+  "12": extra_razon_social_contraparte
+  "13": base_gravada
+  "14": igv
+  "15": base_no_gravada
+  "16": isc
+  "17": extra_otros_tributos_17
+  "18": extra_otros_tributos_18
+  "19": extra_otros_tributos_19
+  "20": extra_otros_tributos_20
+  "21": extra_otros_tributos_21
+  "22": extra_otros_tributos_22
+  "23": otros
+  "24": total
+  "25": moneda
+  "26": tipo_cambio
+  "35": detraccion

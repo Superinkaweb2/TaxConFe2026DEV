@@ -1,0 +1,27 @@
+nombre: contanet_test_v0
+tipo: CONTANET_XLSX
+libro: C
+origen: ERP
+separador: null
+formato_fecha: "%d/%m/%Y"
+filas_cabecera: 1
+formato: xlsx
+columnas:
+  PERIODO: anio_mes
+  CUO: extra_identificador
+  FECHA_EMISION: fecha_emision
+  FECHA_VCTO: extra_fecha_vencimiento
+  TIPO_CP: tipo_cp
+  SERIE: serie
+  NUMERO: numero
+  TIPO_DOC_PROV: extra_tipo_doc_contraparte
+  RUC_PROV: ruc_contraparte
+  RAZON_SOCIAL_PROV: extra_razon_social_contraparte
+  BASE_IMPONIBLE: base_gravada
+  IGV: igv
+  INAFECTO_EXONERADO: base_no_gravada
+  OTROS_TRIBUTOS: otros
+  TOTAL: total
+  MONEDA: moneda
+  TIPO_CAMBIO: tipo_cambio
+  ESTADO: extra_estado

@@ -17,3 +17,4 @@ muestras/
 *.xlsx
 *.txt
 !corpus/**/*.txt
+!backend/app/tests/fixtures/**

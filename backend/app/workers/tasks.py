@@ -207,10 +207,16 @@ async def import_file(ctx: dict[str, Any], carga_id: UUID | str) -> None:
             importer = get_importer(tipo)
             storage = get_storage()
             with storage.open(storage_key) as file:
-                raw_rows = importer.parse(file)
+                parsed = importer.parse(file)
+
+            raw_rows = list(parsed)
+            parse_errors = [
+                error.model_dump(mode="json") if hasattr(error, "model_dump") else dict(error)
+                for error in getattr(parsed, "errores", [])
+            ]
 
             valid_rows: list[NormalizedComprobante] = []
-            errors: list[dict[str, Any]] = []
+            errors: list[dict[str, Any]] = list(parse_errors)
             for index, raw in enumerate(raw_rows, start=1):
                 try:
                     row = NormalizedComprobante.model_validate(raw)
@@ -251,7 +257,7 @@ async def import_file(ctx: dict[str, Any], carga_id: UUID | str) -> None:
                 )
                 filas_ok += len(batch)
 
-            filas_error = len(raw_rows) - len(valid_rows)
+            filas_error = len(raw_rows) - len(valid_rows) + len(parse_errors)
 
             await _update_carga(
                 conn,
