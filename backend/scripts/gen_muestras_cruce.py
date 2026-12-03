@@ -17,6 +17,7 @@ from pathlib import Path
 from openpyxl import Workbook
 
 from app.core.config import settings
+from app.engine.ruc import ruc_con_digito_verificador, ruc_valido
 from app.ingestion.models import NormalizedComprobante
 
 # Permite `python backend/scripts/gen_muestras_cruce.py`.
@@ -29,7 +30,10 @@ SEED = 202611
 ANIO_MES = "202611"
 EMPRESA_RUC = "20609988771"
 EMPRESA_RAZON_SOCIAL = "COMERCIALIZADORA ANDINA SUPERINKA S.A.C."
-RUC_NO_HABIDO = "99999999999"
+# RUC ficticio con checksum válido, usado para el caso "no habido".
+RUC_NO_HABIDO = ruc_con_digito_verificador("2099999999")
+# 20100047218 es válido; se altera el último dígito para el caso inválido.
+RUC_DIGITO_INVALIDO = "20100047219"
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
 
@@ -75,8 +79,8 @@ def _base_facturas(seed: int) -> list[Factura]:
     start = date(2026, 11, 1)
     facturas: list[Factura] = []
     for index in range(1, 26):
-        ruc = f"205000000{index:02d}"  # 11 digitos: 205 + 000000 + 01..25
-        ruc = ruc[-11:].zfill(11)
+        # 10 primeros dígitos + dígito verificador módulo 11.
+        ruc = ruc_con_digito_verificador(f"205000000{index:02d}"[:10])
         base = Decimal(100 + index * 7 + rng.randint(0, 9)).quantize(CENT)
         facturas.append(
             _factura(
@@ -220,17 +224,22 @@ def find_discrepancias(
         if _importe(sire_by_key[key][0]) != _importe(contanet_by_key[key][0]):
             discrepancias.append({"tipo": "importe_distinto", "clave": key})
 
-    for source in (sire_by_key, contanet_by_key):
+    for origen, source in (("RCE", sire_by_key), ("ERP", contanet_by_key)):
         for key, rows in source.items():
             if len(rows) > 1:
-                discrepancias.append({"tipo": "duplicada", "clave": key})
+                discrepancias.append({"tipo": "duplicada", "clave": key, "origen": origen})
 
     for key in sire_keys | contanet_keys:
         rows = sire_by_key.get(key, []) + contanet_by_key.get(key, [])
         if any(row.ruc_contraparte == RUC_NO_HABIDO for row in rows):
             discrepancias.append({"tipo": "ruc_no_habido", "clave": key})
+        if any(row.ruc_contraparte and not ruc_valido(row.ruc_contraparte) for row in rows):
+            discrepancias.append({"tipo": "ruc_invalido", "clave": key})
 
-    return sorted(discrepancias, key=lambda item: (item["tipo"], item["clave"]))
+    return sorted(
+        discrepancias,
+        key=lambda item: (item["tipo"], item["clave"], item.get("origen", "")),
+    )
 
 
 CONTANET_HEADERS = [
@@ -272,7 +281,7 @@ def gen_muestras_cruce(output_dir: str | Path, *, seed: int = SEED) -> dict:
 
     # 2 en Contanet pero no en SIRE
     for numero in (9001, 9002):
-        ruc = f"205000{numero:05d}".zfill(11)
+        ruc = ruc_con_digito_verificador(f"205000{numero:05d}"[:10])
         extra = _factura(
             ruc=ruc,
             serie="F901",
@@ -293,7 +302,7 @@ def gen_muestras_cruce(output_dir: str | Path, *, seed: int = SEED) -> dict:
     # 1 duplicada: misma clave dos veces en SIRE.
     factura_duplicada = sire[6]
     sire.append(factura_duplicada)
-    discrepancias.append({"tipo": "duplicada", "clave": factura_duplicada.key})
+    discrepancias.append({"tipo": "duplicada", "clave": factura_duplicada.key, "origen": "RCE"})
 
     # 1 con RUC de proveedor no habido: misma factura, RUC inexistente en ambos.
     factura_ruc = sire[7]
@@ -309,6 +318,19 @@ def gen_muestras_cruce(output_dir: str | Path, *, seed: int = SEED) -> dict:
             break
 
     discrepancias.append({"tipo": "ruc_no_habido", "clave": nueva_ruc_key})
+
+    # 1 con RUC de dígito verificador inválido: misma factura en ambos orígenes.
+    factura_invalida = sire[8]
+    clave_invalida = "|".join(
+        [RUC_DIGITO_INVALIDO, factura_invalida.tipo_cp, factura_invalida.serie, factura_invalida.numero]
+    )
+    sire[8] = _copy(factura_invalida, ruc_contraparte=RUC_DIGITO_INVALIDO, key=clave_invalida)
+    for index, factura in enumerate(contanet):
+        if factura.key == factura_invalida.key:
+            contanet[index] = _copy(factura, ruc_contraparte=RUC_DIGITO_INVALIDO, key=clave_invalida)
+            break
+
+    discrepancias.append({"tipo": "ruc_invalido", "clave": clave_invalida})
 
     # RCE TXT con el mismo layout `rce_test_v0`.
     rce_path = output / "compras_rce.txt"
@@ -331,7 +353,10 @@ def gen_muestras_cruce(output_dir: str | Path, *, seed: int = SEED) -> dict:
         "anio_mes": ANIO_MES,
         "facturas_base": len(base_facturas),
         "total_discrepancias": len(discrepancias),
-        "discrepancias": sorted(discrepancias, key=lambda item: (item["tipo"], item["clave"])),
+        "discrepancias": sorted(
+            discrepancias,
+            key=lambda item: (item["tipo"], item["clave"], item.get("origen", "")),
+        ),
     }
     (output / "esperado.json").write_text(json.dumps(esperado, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return esperado

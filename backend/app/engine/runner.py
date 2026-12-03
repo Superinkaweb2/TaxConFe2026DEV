@@ -10,11 +10,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import async_session
+from app.engine import rules as _rules  # noqa: F401 - registra las reglas al importar
 from app.engine.base import AlertaDraft, CargaUsada, Comprobante, Contexto
 from app.engine.loader import sync_reglas
 from app.engine.registry import all_reglas
 
-VERSION_MOTOR = "t3.1"
+VERSION_MOTOR = "t3.2"
 
 CARGA_TYPES = ("RCE_TXT", "RVIE_TXT", "CONTANET_XLSX")
 

@@ -5,9 +5,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from app.engine.ruc import ruc_valido
 from app.ingestion.contanet import ContanetImporter
 from app.ingestion.sire_rce import SIRE_RCEImporter
-from scripts.gen_muestras_cruce import find_discrepancias, gen_muestras_cruce
+from scripts.gen_muestras_cruce import (
+    RUC_DIGITO_INVALIDO,
+    find_discrepancias,
+    gen_muestras_cruce,
+)
 
 
 def test_generador_determinista_y_discrepancias_esperadas(tmp_path: Path) -> None:
@@ -36,10 +41,25 @@ def test_generador_determinista_y_discrepancias_esperadas(tmp_path: Path) -> Non
     actual = find_discrepancias(sire, contanet)
 
     assert actual == esperado_discrepancias
-    assert len(esperado_discrepancias) == 8
+    assert len(esperado_discrepancias) == 9
     tipos = {item["tipo"] for item in esperado_discrepancias}
-    assert {"sire_sin_contanet", "contanet_sin_sire", "importe_distinto", "duplicada", "ruc_no_habido"} <= tipos
+    assert {
+        "sire_sin_contanet",
+        "contanet_sin_sire",
+        "importe_distinto",
+        "duplicada",
+        "ruc_no_habido",
+        "ruc_invalido",
+    } <= tipos
+
+    # Todos los RUC quedan válidos salvo el caso deliberado.
+    invalidos = {
+        row.ruc_contraparte
+        for row in [*sire, *contanet]
+        if row.ruc_contraparte and not ruc_valido(row.ruc_contraparte)
+    }
+    assert invalidos == {RUC_DIGITO_INVALIDO}
 
     # 25 facturas base comunes + discrepancias construidas
     assert esperado["facturas_base"] == 25
-    assert esperado["total_discrepancias"] == 8
+    assert esperado["total_discrepancias"] == 9

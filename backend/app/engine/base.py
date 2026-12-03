@@ -65,6 +65,7 @@ class Regla(Protocol):
     version: int
     descripcion: str
     severidad_default: Severidad
+    nivel: str
 
     def evaluar(self, contexto: Contexto) -> list[AlertaDraft]:
         ...

@@ -31,7 +31,7 @@ async def sync_reglas(session: AsyncSession, reglas: list[Regla]) -> None:
             text(
                 """
                 INSERT INTO regla (codigo, version, nivel, descripcion, base_legal, activa)
-                VALUES (:codigo, :version, 'cruce', :descripcion, NULL, true)
+                VALUES (:codigo, :version, :nivel, :descripcion, NULL, true)
                 ON CONFLICT (codigo, version)
                 DO UPDATE SET
                     nivel = EXCLUDED.nivel,
@@ -39,5 +39,10 @@ async def sync_reglas(session: AsyncSession, reglas: list[Regla]) -> None:
                     activa = true
                 """
             ),
-            {"codigo": regla.codigo, "version": regla.version, "descripcion": regla.descripcion},
+            {
+                "codigo": regla.codigo,
+                "version": regla.version,
+                "nivel": getattr(regla, "nivel", "cruce"),
+                "descripcion": regla.descripcion,
+            },
         )
