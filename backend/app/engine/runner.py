@@ -11,11 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import async_session
 from app.engine import rules as _rules  # noqa: F401 - registra las reglas al importar
-from app.engine.base import AlertaDraft, CargaUsada, Comprobante, Contexto
+from app.engine.base import AlertaDraft, CargaUsada, Comprobante, Contexto, PadronRow
 from app.engine.loader import sync_reglas
 from app.engine.registry import all_reglas
 
-VERSION_MOTOR = "t3.2"
+VERSION_MOTOR = "t3.3"
 
 CARGA_TYPES = ("RCE_TXT", "RVIE_TXT", "CONTANET_XLSX")
 
@@ -84,6 +84,33 @@ async def _comprobantes(
 async def _padron_cargado(session: AsyncSession) -> bool:
     result = await session.execute(text("SELECT EXISTS (SELECT 1 FROM padron_sunat)"))
     return bool(result.scalar_one())
+
+
+async def _padron_rows(session: AsyncSession, comprobantes: list[Comprobante]) -> dict[str, PadronRow]:
+    """Carga solo los RUC usados por los comprobantes; el padrón es global."""
+    rucs = sorted(
+        {
+            (comprobante.ruc_contraparte or "").strip()
+            for comprobante in comprobantes
+            if (comprobante.ruc_contraparte or "").strip()
+        }
+    )
+    if not rucs:
+        return {}
+    result = await session.execute(
+        text(
+            """
+            SELECT ruc, razon_social, estado, condicion, no_habido, ssco
+            FROM padron_sunat
+            WHERE ruc = ANY(:rucs)
+            """
+        ),
+        {"rucs": rucs},
+    )
+    return {
+        str(row["ruc"]).strip(): PadronRow.model_validate(row)
+        for row in result.mappings().all()
+    }
 
 
 async def _upsert_alerta(session: AsyncSession, empresa_id: UUID, anio_mes: str, run_id: UUID, draft: AlertaDraft) -> None:
@@ -168,6 +195,7 @@ async def run_cruces(
         carga_ids = [str(carga.id) for carga in cargas_usadas]
         comprobantes = await _comprobantes(session, empresa_uuid, anio_mes, carga_ids)
         padron_cargado = await _padron_cargado(session)
+        padron = await _padron_rows(session, comprobantes) if padron_cargado else {}
         cargas_json = [carga.model_dump(mode="json") for carga in cargas_usadas]
 
         await session.execute(
@@ -197,11 +225,22 @@ async def run_cruces(
             comprobantes=comprobantes,
             cargas_usadas=cargas_usadas,
             padron_cargado=padron_cargado,
+            padron=padron,
             tolerancia="0.01",
         )
 
         drafts: list[AlertaDraft] = []
+        reglas_omitidas: list[dict[str, Any]] = []
         for regla in reglas:
+            if getattr(regla, "requiere_padron", False) and not padron_cargado:
+                reglas_omitidas.append(
+                    {
+                        "codigo": regla.codigo,
+                        "version": regla.version,
+                        "motivo": "padron_sunat vacia",
+                    }
+                )
+                continue
             drafts.extend(regla.evaluar(contexto))
 
         generated_keys = {(draft.regla_codigo, draft.clave) for draft in drafts}
@@ -215,6 +254,8 @@ async def run_cruces(
             "comprobantes": len(comprobantes),
             "cargas_usadas": len(cargas_usadas),
             "reglas": len(reglas),
+            "reglas_ejecutadas": len(reglas) - len(reglas_omitidas),
+            "reglas_omitidas": reglas_omitidas,
             "alertas": len(drafts),
             "alertas_nuevas_o_actualizadas": len(generated_keys),
             "alertas_obsoletas": obsoletas,

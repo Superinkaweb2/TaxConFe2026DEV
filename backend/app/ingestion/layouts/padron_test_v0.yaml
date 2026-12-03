@@ -1,0 +1,13 @@
+# Layout de PRUEBA para `scripts/cargar_padron.py`.
+# NO es el formato oficial de SUNAT. Archivo TXT separado por "|" sin cabecera.
+nombre: padron_test_v0
+formato: txt
+separador: "|"
+filas_cabecera: 0
+columnas:
+  "0": ruc
+  "1": razon_social
+  "2": estado
+  "3": condicion
+  "4": no_habido
+  "5": ssco

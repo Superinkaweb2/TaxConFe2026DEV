@@ -110,3 +110,25 @@ def clave_comprobante(comprobante: Comprobante) -> str:
 
 def origen_normalizado(comprobante: Comprobante) -> str:
     return (comprobante.origen or "SIN_ORIGEN").strip().upper()
+
+
+def comprobantes_por_ruc(contexto) -> dict[str, list[Comprobante]]:
+    """Agrupa compras por RUC de contraparte; una alerta por RUC y regla."""
+    grupos: dict[str, list[Comprobante]] = {}
+    for comprobante in compras(contexto):
+        ruc = (comprobante.ruc_contraparte or "").strip()
+        if not ruc:
+            continue
+        grupos.setdefault(ruc, []).append(comprobante)
+    return grupos
+
+
+def detalle_padron(row) -> dict[str, object]:
+    return {
+        "ruc": row.ruc,
+        "razon_social": row.razon_social,
+        "estado": row.estado,
+        "condicion": row.condicion,
+        "no_habido": bool(row.no_habido),
+        "ssco": bool(row.ssco),
+    }

@@ -42,12 +42,24 @@ class CargaUsada(BaseModel):
     creado_en: Any | None = None
 
 
+class PadronRow(BaseModel):
+    """Fila de `padron_sunat`; no interpreta reglas tributarias."""
+
+    ruc: str
+    razon_social: str | None = None
+    estado: str | None = None
+    condicion: str | None = None
+    no_habido: bool | None = None
+    ssco: bool | None = None
+
+
 class Contexto(BaseModel):
     empresa_id: Any
     anio_mes: str
     comprobantes: list[Comprobante] = Field(default_factory=list)
     cargas_usadas: list[CargaUsada] = Field(default_factory=list)
     padron_cargado: bool = False
+    padron: dict[str, PadronRow] = Field(default_factory=dict)
     tolerancia: Any = "0.01"
     app: dict[str, Any] = Field(default_factory=dict)
 
@@ -66,6 +78,7 @@ class Regla(Protocol):
     descripcion: str
     severidad_default: Severidad
     nivel: str
+    requiere_padron: bool
 
     def evaluar(self, contexto: Contexto) -> list[AlertaDraft]:
         ...
