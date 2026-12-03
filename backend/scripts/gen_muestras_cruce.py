@@ -16,6 +16,7 @@ from pathlib import Path
 
 from openpyxl import Workbook
 
+from app.core.config import settings
 from app.ingestion.models import NormalizedComprobante
 
 # Permite `python backend/scripts/gen_muestras_cruce.py`.
@@ -29,7 +30,6 @@ ANIO_MES = "202611"
 EMPRESA_RUC = "20609988771"
 EMPRESA_RAZON_SOCIAL = "COMERCIALIZADORA ANDINA SUPERINKA S.A.C."
 RUC_NO_HABIDO = "99999999999"
-IGV_RATE = Decimal("0.18")
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
 
@@ -53,7 +53,7 @@ def _money(value: Decimal) -> str:
 
 
 def _factura(ruc: str, serie: str, numero: int, base: Decimal, fecha: date, razon: str, tipo_cp: str = "01") -> Factura:
-    igv = (base * IGV_RATE).quantize(CENT, rounding=ROUND_HALF_UP)
+    igv = (base * settings.igv_rate).quantize(CENT, rounding=ROUND_HALF_UP)
     numero_str = str(numero)
     key = "|".join([ruc, tipo_cp, serie, numero_str])
     return Factura(
@@ -110,7 +110,7 @@ def _copy(factura: Factura, **changes) -> Factura:
 
 def _rce_line(factura: Factura, *, importe_extra: Decimal = ZERO) -> str:
     base = factura.base_gravada + importe_extra
-    igv = factura.igv + (importe_extra * IGV_RATE).quantize(CENT, rounding=ROUND_HALF_UP)
+    igv = factura.igv + (importe_extra * settings.igv_rate).quantize(CENT, rounding=ROUND_HALF_UP)
     total = base + igv
     numero = factura.numero.zfill(8)
     fecha = factura.fecha_emision.strftime("%d/%m/%Y")
@@ -163,7 +163,7 @@ def _rce_line(factura: Factura, *, importe_extra: Decimal = ZERO) -> str:
 
 def _contanet_row(factura: Factura, index: int, *, importe_extra: Decimal = ZERO) -> list[str]:
     base = factura.base_gravada + importe_extra
-    igv = factura.igv + (importe_extra * IGV_RATE).quantize(CENT, rounding=ROUND_HALF_UP)
+    igv = factura.igv + (importe_extra * settings.igv_rate).quantize(CENT, rounding=ROUND_HALF_UP)
     total = base + igv
     fecha = factura.fecha_emision.strftime("%d/%m/%Y")
     return [

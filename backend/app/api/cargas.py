@@ -253,7 +253,7 @@ async def crear_carga(
     )
 
     await session.commit()
-    await enqueue_import_file(carga_id)
+    await enqueue_import_file(empresa_id, carga_id)
     return creada
 
 

@@ -43,7 +43,7 @@ def test_carga_valida_idempotente_acceso_e_invalido(tmp_path: Path) -> None:
         original_storage = cargas.get_storage
         original_enqueue = cargas.enqueue_import_file
         cargas.get_storage = lambda: storage
-        async def fake_enqueue(carga_id) -> None:
+        async def fake_enqueue(empresa_id, carga_id) -> None:
             enqueued.append(str(carga_id))
         cargas.enqueue_import_file = fake_enqueue
 
@@ -148,3 +148,4 @@ def test_carga_valida_idempotente_acceso_e_invalido(tmp_path: Path) -> None:
         _run(run())
     finally:
         _run(app_engine.dispose())
+

@@ -1,3 +1,4 @@
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
@@ -37,6 +38,9 @@ class Settings(BaseSettings):
 
     storage_backend: str = "local"
     storage_local_dir: str = "data/uploads"
+
+    # Tasa de IGV para invariantes de importacion; no es norma legal embebida.
+    igv_rate: Decimal = Decimal("0.18")
 
     s3_endpoint: str = "http://localhost:9000"
     s3_access_key: str = "chullpi"

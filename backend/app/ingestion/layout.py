@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 
 import yaml
@@ -21,6 +22,7 @@ class Layout(BaseModel):
     formato_fecha: str = "%d/%m/%Y"
     filas_cabecera: int = 0
     formato: str = "txt"
+    igv_tasa: Decimal | None = None
     columnas: dict[str, str]
 
 

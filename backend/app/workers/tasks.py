@@ -46,8 +46,9 @@ COMPROBANTE_COLUMNS = [
 ]
 
 
-def _owner_dsn() -> str:
-    url = settings.database_url_owner
+def _app_dsn() -> str:
+    """Rol chullpi_app; nunca el dueño/superusuario ni BYPASSRLS."""
+    url = settings.database_url_app
     if url.startswith("postgresql+asyncpg://"):
         return "postgresql://" + url[len("postgresql+asyncpg://") :]
     if url.startswith("postgresql+asyncpg+ssl://"):
@@ -101,7 +102,7 @@ def _record(
 
 
 async def _set_local_empresa_ids(conn: asyncpg.Connection, empresa_id: UUID) -> None:
-    # app role no necesita bypass; se fija el tenant igual que en la API.
+    # `true` = local a la transaccion. Debe ir antes de CUALQUIER lectura.
     await conn.execute("SELECT set_config('app.empresa_ids', $1, true)", str(empresa_id))
 
 
@@ -134,11 +135,14 @@ async def _update_carga(
 async def _mark_error(
     conn: asyncpg.Connection,
     carga_id: UUID,
+    empresa_id: UUID,
     error: BaseException | str,
 ) -> None:
     message = str(error)
     try:
         async with conn.transaction():
+            # La transaccion anterior hizo rollback; app.empresa_ids es local.
+            await _set_local_empresa_ids(conn, empresa_id)
             await _update_carga(
                 conn,
                 carga_id=carga_id,
@@ -151,33 +155,40 @@ async def _mark_error(
         logger.exception("No se pudo marcar carga %s como error", carga_id)
 
 
-async def import_file(ctx: dict[str, Any], carga_id: UUID | str) -> None:
-    """ARQ: `import_file(carga_id)`. Un archivo malo no tumba el worker."""
+async def import_file(
+    ctx: dict[str, Any],
+    empresa_id: UUID | str,
+    carga_id: UUID | str,
+) -> None:
+    """ARQ `import_file(empresa_id,carga_id)`; app role + RLS; no tumba worker."""
     carga_uuid = UUID(str(carga_id))
+    empresa_uuid = UUID(str(empresa_id))
     conn: asyncpg.Connection | None = None
 
     try:
-        conn = await asyncpg.connect(_owner_dsn())
+        conn = await asyncpg.connect(_app_dsn())
         async with conn.transaction():
+            # CUALQUIER lectura debe venir despues de fijar app.empresa_ids.
+            await _set_local_empresa_ids(conn, empresa_uuid)
+
             carga = await conn.fetchrow(
                 """
                 SELECT id, empresa_id, anio_mes, tipo, storage_key, estado
                 FROM carga
-                WHERE id = $1
+                WHERE id = $1 AND empresa_id = $2
                 """,
                 carga_uuid,
+                empresa_uuid,
             )
             if carga is None:
                 raise ValueError(f"carga no encontrada: {carga_uuid}")
 
-            empresa_id = UUID(str(carga["empresa_id"]))
+            empresa_id = empresa_uuid
             anio_mes = str(carga["anio_mes"]).strip()
             tipo = str(carga["tipo"])
             storage_key = str(carga["storage_key"])
             estado_actual = str(carga["estado"])
             origen_default = _origen_for_tipo(tipo)
-
-            await _set_local_empresa_ids(conn, empresa_id)
 
             # Idempotencia: una carga procesada no se vuelve a insertar.
             if estado_actual == "procesada":
@@ -246,14 +257,53 @@ async def import_file(ctx: dict[str, Any], carga_id: UUID | str) -> None:
                 for row in valid_rows
             ]
 
+            # PostgreSQL no permite COPY FROM directo sobre tablas con RLS.
+            # COPY a temporal sin RLS + INSERT SELECT bajo `app.empresa_ids`;
+            # el rol sigue siendo chullpi_app, no el dueño. Lotes COPY_BATCH_SIZE.
+            stage_cols = ", ".join(COMPROBANTE_COLUMNS)
+            await conn.execute(
+                f"""
+                CREATE TEMP TABLE IF NOT EXISTS _comprobante_stage (
+                    empresa_id uuid NOT NULL,
+                    anio_mes char(6) NOT NULL,
+                    origen text NOT NULL,
+                    libro char(1) NOT NULL,
+                    tipo_cp char(2) NOT NULL,
+                    serie text,
+                    numero text,
+                    fecha_emision date,
+                    ruc_contraparte text,
+                    moneda char(3),
+                    tipo_cambio numeric(10,3),
+                    base_gravada numeric(18,2),
+                    base_no_gravada numeric(18,2),
+                    igv numeric(18,2),
+                    isc numeric(18,2),
+                    total numeric(18,2),
+                    detraccion numeric(18,2),
+                    carga_id uuid NOT NULL,
+                    linea_origen int,
+                    clave_cruce text NOT NULL,
+                    extra jsonb
+                ) ON COMMIT DROP
+                """
+            )
+
             filas_ok = 0
             for start in range(0, len(records), COPY_BATCH_SIZE):
                 batch = records[start : start + COPY_BATCH_SIZE]
+                await conn.execute("TRUNCATE pg_temp._comprobante_stage")
                 await conn.copy_records_to_table(
-                    "comprobante",
+                    "_comprobante_stage",
                     records=batch,
                     columns=COMPROBANTE_COLUMNS,
-                    schema_name="public",
+                    schema_name="pg_temp",
+                )
+                await conn.execute(
+                    f"""
+                    INSERT INTO public.comprobante ({stage_cols})
+                    SELECT {stage_cols} FROM pg_temp._comprobante_stage
+                    """
                 )
                 filas_ok += len(batch)
 
@@ -272,7 +322,7 @@ async def import_file(ctx: dict[str, Any], carga_id: UUID | str) -> None:
     except Exception as exc:  # noqa: BLE001 - un archivo no debe tumbar ARQ
         logger.exception("error importando carga %s", carga_uuid)
         if conn is not None:
-            await _mark_error(conn, carga_uuid, exc)
+            await _mark_error(conn, carga_uuid, empresa_uuid, exc)
     finally:
         if conn is not None:
             await conn.close()

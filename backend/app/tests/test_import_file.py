@@ -38,7 +38,7 @@ def test_carga_worker_fakeimporter_end_to_end(tmp_path: Path) -> None:
         original_enqueue = cargas.enqueue_import_file
         cargas.get_storage = lambda: storage
         tasks.get_storage = lambda: storage
-        async def fake_enqueue(carga_id) -> None:
+        async def fake_enqueue(empresa_id, carga_id) -> None:
             enqueued.append(str(carga_id))
         cargas.enqueue_import_file = fake_enqueue
 
@@ -64,7 +64,7 @@ def test_carga_worker_fakeimporter_end_to_end(tmp_path: Path) -> None:
                 assert enqueued == [carga_id]
 
                 # corre el worker con FakeImporter
-                await import_file({}, carga_id)
+                await import_file({}, EMPRESA_A, carga_id)
 
                 status = await client.get(
                     f"/cargas/{carga_id}",
@@ -184,7 +184,7 @@ def test_importer_exception_no_propaga_y_marca_error(tmp_path: Path) -> None:
             await _insert_carga_para_worker(owner_engine, storage, carga_id, key)
             register_importer("RCE_TXT", RaisingImporter())
 
-            await import_file({}, str(carga_id))  # no debe propagar
+            await import_file({}, EMPRESA_A, str(carga_id))  # no debe propagar
 
             async with owner_engine.begin() as conn:
                 carga = (
@@ -231,8 +231,8 @@ def test_import_file_dos_veces_no_duplica(tmp_path: Path) -> None:
             await _insert_carga_para_worker(owner_engine, storage, carga_id, key)
             register_importer("RCE_TXT", FakeImporter())
 
-            await import_file({}, str(carga_id))
-            await import_file({}, str(carga_id))
+            await import_file({}, EMPRESA_A, str(carga_id))
+            await import_file({}, EMPRESA_A, str(carga_id))
 
             async with owner_engine.begin() as conn:
                 count = (
@@ -262,3 +262,4 @@ def test_import_file_dos_veces_no_duplica(tmp_path: Path) -> None:
             await owner_engine.dispose()
 
     asyncio.run(run())
+

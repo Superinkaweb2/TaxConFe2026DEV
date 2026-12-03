@@ -11,12 +11,12 @@ from typing import Any, BinaryIO
 from openpyxl import load_workbook
 from pydantic import ValidationError
 
+from app.core.config import settings
 from app.ingestion.importer import LineaInvalida, ParseResult
 from app.ingestion.layout import Layout, load_layout
 from app.ingestion.models import NormalizedComprobante
 
 TOLERANCIA = Decimal("0.02")
-IGV_RATE = Decimal("0.18")
 
 COMPROBANTE_FIELDS = {
     "anio_mes",
@@ -54,11 +54,15 @@ def _to_decimal(value: Any) -> Decimal | None:
     if value is None:
         return None
     if isinstance(value, Decimal):
-        return value
-    text = str(value).strip()
-    if not text:
-        return None
-    return Decimal(text)
+        number = value
+    else:
+        text = str(value).strip()
+        if not text:
+            return None
+        number = Decimal(text)
+    if not number.is_finite():
+        raise ValueError(f"monto no parseable: {value!r}")
+    return number
 
 
 def _parse_date(value: Any, formato: str) -> date | None:
@@ -159,10 +163,7 @@ class LayoutImporter:
     ) -> None:
         try:
             row, otros = self._normalize_row(mapping)
-            error = self._validate(row, otros)
-            if error is not None:
-                result.errores.append(LineaInvalida(linea=line_no, motivo=error, raw=raw))
-                return
+            row = self._validate(row, otros)
             result.append(row.model_copy(update={"linea_origen": line_no}))
         except (ValueError, InvalidOperation, ValidationError) as exc:
             result.errores.append(LineaInvalida(linea=line_no, motivo=str(exc), raw=raw))
@@ -252,13 +253,15 @@ class LayoutImporter:
 
         return NormalizedComprobante.model_validate(values), otros
 
-    def _validate(self, row: NormalizedComprobante, otros: Decimal) -> str | None:
+    def _validate(self, row: NormalizedComprobante, otros: Decimal) -> NormalizedComprobante:
         base = row.base_gravada
         igv = row.igv if row.igv is not None else Decimal("0")
+        igv_tasa = self.layout.igv_tasa if self.layout.igv_tasa is not None else settings.igv_rate
+        invariantes_fallidas: list[str] = []
 
         if base is not None:
-            if abs(base * IGV_RATE - igv) > TOLERANCIA:
-                return "IGV != base_gravada * 0.18 (tolerancia 0.02)"
+            if abs(base * igv_tasa - igv) > TOLERANCIA:
+                invariantes_fallidas.append("IGV_INCONSISTENTE")
 
             if row.total is not None:
                 others_total = (
@@ -267,6 +270,11 @@ class LayoutImporter:
                     + otros
                 )
                 if abs(base + igv + others_total - row.total) > TOLERANCIA:
-                    return "total != base_gravada + igv + otros (tolerancia 0.02)"
+                    invariantes_fallidas.append("TOTAL_INCONSISTENTE")
 
-        return None
+        if not invariantes_fallidas:
+            return row
+
+        extra = dict(row.extra or {})
+        extra["invariantes_fallidas"] = invariantes_fallidas
+        return row.model_copy(update={"extra": extra})
