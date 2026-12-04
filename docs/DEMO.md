@@ -1,4 +1,4 @@
-# Demo de CHULLPI
+# Demo de Tax con Fe
 
 Guía corta para presentar la demo en Windows 11. Usa solo datos ficticios.
 
@@ -9,7 +9,7 @@ Guía corta para presentar la demo en Windows 11. Usa solo datos ficticios.
    `http://localhost:3000/login` y muestra en pantalla los usuarios, la
    contraseña y la ruta completa de los dos archivos de demo.
 
-Contraseña de todos los usuarios: `chullpi-seed-123!`
+Contraseña de todos los usuarios: `taxconfe-seed-123!`
 
 | Rol | Usuario |
 | --- | --- |

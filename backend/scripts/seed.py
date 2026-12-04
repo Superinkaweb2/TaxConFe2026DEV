@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import create_async_engine  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 
-SEED_PASSWORD_DEFAULT = "chullpi-seed-123!"
+SEED_PASSWORD_DEFAULT = "taxconfe-seed-123!"
 
 SEED_EMPRESAS: list[dict[str, object]] = [
     {
@@ -143,7 +143,10 @@ async def seed() -> None:
                             :id, :email, :nombre, :password_hash,
                             NULL, false, :es_admin_ff, true
                         )
-                        ON CONFLICT (email) DO NOTHING
+                        -- Mantiene la contraseña de seed alineada con la demo
+                        -- aunque el usuario ya exista de una ejecución previa.
+                        ON CONFLICT (email) DO UPDATE
+                        SET password_hash = EXCLUDED.password_hash
                         """
                     ),
                     {

@@ -1,4 +1,4 @@
-# Backend CHULLPI
+# Backend Tax con Fe
 
 FastAPI + SQLAlchemy async + PostgreSQL. La API usa `chullpi_app`; las migraciones y el seed usan `DATABASE_URL_OWNER`.
 
@@ -28,7 +28,7 @@ Usuarios de ejemplo, todos con membresías ficticias:
 | `revisor@example.test` | `revisor` en `Empresa de Prueba 01` | `false` |
 | `cliente@example.test` | `cliente` en `Empresa de Prueba 01` | `false` |
 
-**Contraseña de prueba para todos los usuarios semilla:** `chullpi-seed-123!`
+**Contraseña de prueba para todos los usuarios semilla:** `taxconfe-seed-123!`
 
 Se puede sobrescribir con `SEED_PASSWORD` al ejecutar `python scripts/seed.py`. Nunca usar una contraseña real. `.env` no se sube al repositorio.
 

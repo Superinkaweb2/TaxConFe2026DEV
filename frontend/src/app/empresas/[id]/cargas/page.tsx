@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useState, useTransition } from "react
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
+import { BrandText } from "@/components/BrandText";
 import { API_URL } from "@/lib/api";
 import { puedeVerAlertas } from "@/lib/alertas";
 import { getToken } from "@/lib/auth";
@@ -226,7 +227,8 @@ function CargasInner() {
           >
             ← Mis empresas
           </Link>
-          <h1 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
+          <BrandText className="mt-4 block text-xs uppercase tracking-[0.18em] text-zinc-500" />
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">
             Cargas de la empresa
           </h1>
           <p className="mt-1 text-sm text-zinc-600">

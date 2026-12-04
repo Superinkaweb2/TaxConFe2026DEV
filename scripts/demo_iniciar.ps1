@@ -1,5 +1,5 @@
 ﻿#Requires -Version 5.1
-# Arranca toda la demo CHULLPI con un solo doble clic.
+# Arranca toda la demo de Tax con Fe con un solo doble clic.
 # Los procesos quedan ocultos; sus logs y PIDs viven en logs/ (ignorada por git).
 
 $ErrorActionPreference = "Stop"
@@ -14,7 +14,7 @@ $PidFile = Join-Path $Logs "demo_pids.json"
 $Python = Join-Path $Backend ".venv\Scripts\python.exe"
 $Arq = Join-Path $Backend ".venv\Scripts\arq.exe"
 $EmpresaDemo = "00000000-0000-4000-8000-000000000001"
-$PasswordDemo = "chullpi-seed-123!"
+$PasswordDemo = "taxconfe-seed-123!"
 $script:Procesos = @()
 
 New-Item -ItemType Directory -Force -Path $Logs | Out-Null
@@ -177,7 +177,7 @@ function Esperar-Url([string]$url, [int]$segundos, [string]$nombre) {
 }
 
 Write-Host "============================================"
-Write-Host " CHULLPI - Iniciando la demo"
+Write-Host " Tax con Fe - Iniciando la demo"
 Write-Host "============================================"
 
 # 1. Verificaciones previas y limpieza de una ejecución anterior propia.

@@ -4,6 +4,7 @@ import type { FormEvent } from "react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { BrandText } from "@/components/BrandText";
 import { API_URL } from "@/lib/api";
 import { setToken } from "@/lib/auth";
 
@@ -48,9 +49,10 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-zinc-50 px-4">
+    <main className="flex min-h-screen items-center justify-center bg-zinc-50 px-4 py-8">
       <section className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm">
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-950">
+        <BrandText className="text-2xl text-zinc-950" />
+        <h1 className="mt-4 text-2xl font-semibold tracking-tight text-zinc-950">
           Iniciar sesión
         </h1>
         <p className="mt-2 text-sm text-zinc-600">

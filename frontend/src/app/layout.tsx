@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "CHULLPI",
+  title: "Tax con Fe",
   description: "Cumplimiento tributario mensual para FF Asesoría Fiscal.",
 };
 

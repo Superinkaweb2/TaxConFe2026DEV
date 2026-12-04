@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
+import { BrandText } from "@/components/BrandText";
 import { API_URL } from "@/lib/api";
 import {
   SEVERIDADES,
@@ -329,7 +330,8 @@ function EmpresaPanel() {
         >
           ← Mis empresas
         </Link>
-        <h1 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
+        <BrandText className="mt-4 block text-xs uppercase tracking-[0.18em] text-zinc-500" />
+        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">
           Panel de la empresa
         </h1>
         <section
@@ -358,7 +360,8 @@ function EmpresaPanel() {
         </Link>
         <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-zinc-950">
+            <BrandText className="text-xs uppercase tracking-[0.18em] text-zinc-500" />
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">
               {empresa.razon_social}
             </h1>
             <p className="mt-1 text-sm text-zinc-600">

@@ -19,7 +19,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "CHULLPI API"
+    app_name: str = "Tax con Fe API"
     environment: str = "development"
     debug: bool = False
 

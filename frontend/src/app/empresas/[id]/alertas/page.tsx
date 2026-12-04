@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 
+import { BrandText } from "@/components/BrandText";
 import { API_URL } from "@/lib/api";
 import {
   ESTADO_CLASS,
@@ -666,7 +667,8 @@ function AlertasBoard() {
           >
             ← Volver a mis empresas
           </Link>
-          <h1 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
+          <BrandText className="mt-4 block text-xs uppercase tracking-[0.18em] text-zinc-500" />
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">
             Alertas
           </h1>
         </header>
@@ -697,7 +699,8 @@ function AlertasBoard() {
           >
             ← Mis empresas
           </Link>
-          <h1 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
+          <BrandText className="mt-4 block text-xs uppercase tracking-[0.18em] text-zinc-500" />
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">
             Alertas{empresa ? ` · ${empresa.razon_social}` : ""}
           </h1>
           <p className="mt-1 text-sm text-zinc-600">

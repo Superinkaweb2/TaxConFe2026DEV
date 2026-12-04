@@ -1,6 +1,7 @@
 # CHULLPI — Reglas para el agente de desarrollo
 
 Plataforma web multi-cliente para FF Asesoría Fiscal (Perú): automatiza el cumplimiento tributario mensual (PDT 621 y PDT 617) y ofrece un chat consultor con IA.
+El nombre comercial es "Tax con Fe"; los identificadores técnicos internos conservan "chullpi".
 Diseño completo: `docs/DISENO.md`. Lista de tareas: `docs/TAREAS.md`.
 
 ## Cómo trabajar
