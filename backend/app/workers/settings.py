@@ -23,4 +23,9 @@ class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     max_jobs = 10
     job_timeout = 300
+    # Sin esto ARQ guarda el resultado 1 h (3600 s) y el `_job_id` de un cruce
+    # queda bloqueado: un archivo corregido o "Ejecutar cruce" quedaria con
+    # `ya_encolado` sin ejecutarse. Con 0 no se guarda resultado y el id se
+    # libera al terminar el job (ver arq/worker.py `finish_job`/`finish_failed_job`).
+    keep_result = 0
     on_startup = on_startup
