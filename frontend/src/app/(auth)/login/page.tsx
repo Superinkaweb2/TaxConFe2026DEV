@@ -7,11 +7,16 @@ import { useRouter } from "next/navigation";
 import { BrandText } from "@/components/BrandText";
 import { API_URL } from "@/lib/api";
 import { setToken } from "@/lib/auth";
+import { DEMO_MODE, DEMO_PASSWORD, DEMO_USERS } from "@/lib/demo";
 
 type LoginResponse = {
   access_token: string;
   token_type: string;
   expires_in: number;
+};
+
+type EmpresaAcceso = {
+  id: string;
 };
 
 export default function LoginPage() {
@@ -20,6 +25,20 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+
+  async function destinoTrasLogin(token: string): Promise<string> {
+    try {
+      const response = await fetch(`${API_URL}/empresas`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) return "/empresas";
+      const empresas = (await response.json()) as EmpresaAcceso[];
+      if (empresas.length === 1) return `/empresas/${empresas[0].id}`;
+    } catch {
+      // Si falla la consulta, la lista de empresas sigue siendo un destino seguro.
+    }
+    return "/empresas";
+  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -39,13 +58,20 @@ export default function LoginPage() {
 
       const body = (await response.json()) as LoginResponse;
       setToken(body.access_token);
-      router.replace("/empresas");
+      const destino = await destinoTrasLogin(body.access_token);
+      router.replace(destino);
       router.refresh();
     } catch {
       setError("No se pudo iniciar sesión. Revisa email y contraseña.");
     } finally {
       setPending(false);
     }
+  }
+
+  function usarUsuario(demoEmail: string) {
+    setEmail(demoEmail);
+    setPassword(DEMO_PASSWORD);
+    setError(null);
   }
 
   return (
@@ -109,6 +135,53 @@ export default function LoginPage() {
             {pending ? "Entrando..." : "Entrar"}
           </button>
         </form>
+
+        {DEMO_MODE ? (
+          <section
+            aria-label="Modo demo"
+            className="mt-6 rounded-xl border border-sky-200 bg-sky-50 p-4"
+          >
+            <h2 className="font-semibold text-sky-950">Modo demo</h2>
+            <p className="mt-1 text-sm text-sky-900">
+              Elige un usuario de prueba. El botón rellena el correo y la
+              contraseña de seed; después pulsa Entrar.
+            </p>
+            <ul className="mt-3 space-y-3">
+              {DEMO_USERS.map((usuario) => (
+                <li
+                  key={usuario.email}
+                  className="rounded-lg border border-sky-200 bg-white p-3"
+                >
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <p className="text-sm font-semibold text-zinc-950">
+                        {usuario.etiqueta}
+                      </p>
+                      <p className="text-sm text-zinc-600">
+                        {usuario.descripcion}
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-500">
+                        {usuario.email}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => usarUsuario(usuario.email)}
+                      aria-label={`Usar este usuario ${usuario.email}`}
+                      data-testid={`demo-usar-${usuario.rol}`}
+                      className="shrink-0 rounded-lg border border-sky-300 bg-sky-100 px-3 py-1.5 text-sm font-medium text-sky-950 hover:bg-sky-200"
+                    >
+                      Usar este usuario
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-xs text-sky-900">
+              Contraseña de demo: <code>{DEMO_PASSWORD}</code>
+            </p>
+          </section>
+        ) : null}
       </section>
     </main>
   );

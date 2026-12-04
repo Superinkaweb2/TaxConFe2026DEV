@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { BrandText } from "@/components/BrandText";
+import { LogoutButton } from "@/components/LogoutButton";
 import { API_URL } from "@/lib/api";
 import {
   ESTADO_CLASS,
@@ -661,12 +662,15 @@ function AlertasBoard() {
     return (
       <main className="mx-auto min-h-screen w-full max-w-3xl bg-zinc-50 px-4 py-8 sm:px-6">
         <header>
-          <Link
-            href="/empresas"
-            className="text-sm font-medium text-zinc-600 hover:text-zinc-950"
-          >
-            ← Volver a mis empresas
-          </Link>
+          <div className="flex items-center justify-between gap-3">
+            <Link
+              href="/empresas"
+              className="text-sm font-medium text-zinc-600 hover:text-zinc-950"
+            >
+              ← Volver a mis empresas
+            </Link>
+            <LogoutButton />
+          </div>
           <BrandText className="mt-4 block text-xs uppercase tracking-[0.18em] text-zinc-500" />
           <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">
             Alertas
@@ -716,6 +720,7 @@ function AlertasBoard() {
           >
             Ver cargas
           </Link>
+          <LogoutButton />
         </div>
       </header>
 

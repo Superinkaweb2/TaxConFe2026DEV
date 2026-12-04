@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { BrandText } from "@/components/BrandText";
+import { LogoutButton } from "@/components/LogoutButton";
 import { API_URL } from "@/lib/api";
 import {
   SEVERIDADES,
@@ -324,12 +325,15 @@ function EmpresaPanel() {
   if (error || !empresa) {
     return (
       <main className="mx-auto min-h-screen w-full max-w-3xl bg-zinc-50 px-4 py-8 sm:px-6">
-        <Link
-          href="/empresas"
-          className="text-sm font-medium text-zinc-600 hover:text-zinc-950"
-        >
-          ← Mis empresas
-        </Link>
+        <div className="flex items-center justify-between gap-3">
+          <Link
+            href="/empresas"
+            className="text-sm font-medium text-zinc-600 hover:text-zinc-950"
+          >
+            ← Mis empresas
+          </Link>
+          <LogoutButton />
+        </div>
         <BrandText className="mt-4 block text-xs uppercase tracking-[0.18em] text-zinc-500" />
         <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">
           Panel de la empresa
@@ -352,13 +356,16 @@ function EmpresaPanel() {
   return (
     <main className="mx-auto min-h-screen w-full max-w-5xl bg-zinc-50 px-4 py-8 sm:px-6">
       <header>
-        <Link
-          href="/empresas"
-          className="text-sm font-medium text-zinc-600 hover:text-zinc-950"
-        >
-          ← Mis empresas
-        </Link>
-        <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex items-center justify-between gap-3">
+          <Link
+            href="/empresas"
+            className="text-sm font-medium text-zinc-600 hover:text-zinc-950"
+          >
+            ← Mis empresas
+          </Link>
+          <LogoutButton />
+        </div>
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <BrandText className="text-xs uppercase tracking-[0.18em] text-zinc-500" />
             <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">

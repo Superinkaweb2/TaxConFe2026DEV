@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { BrandText } from "@/components/BrandText";
+import { LogoutButton } from "@/components/LogoutButton";
 import { API_URL } from "@/lib/api";
 import { puedeVerAlertas } from "@/lib/alertas";
 import { clearToken, getToken } from "@/lib/auth";
@@ -63,13 +64,6 @@ export default function MisEmpresasPage() {
     });
   }, [cargarEmpresas, startTransition]);
 
-  function cerrarSesion() {
-    clearToken();
-    setEmpresas([]);
-    router.replace("/login");
-    router.refresh();
-  }
-
   return (
     <main className="mx-auto min-h-screen w-full max-w-4xl bg-zinc-50 px-4 py-8 sm:px-6">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -82,13 +76,7 @@ export default function MisEmpresasPage() {
             Solo se muestran empresas visibles por tu membresía o permiso admin FF.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={cerrarSesion}
-          className="rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-900 hover:bg-zinc-100"
-        >
-          Cerrar sesión
-        </button>
+        <LogoutButton />
       </header>
 
       <section className="mt-6" aria-live="polite">

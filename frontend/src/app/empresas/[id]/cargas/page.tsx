@@ -5,9 +5,11 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 
 import { BrandText } from "@/components/BrandText";
+import { LogoutButton } from "@/components/LogoutButton";
 import { API_URL } from "@/lib/api";
 import { puedeVerAlertas } from "@/lib/alertas";
 import { getToken } from "@/lib/auth";
+import { DEMO_MODE } from "@/lib/demo";
 
 type EmpresaAcceso = {
   id: string;
@@ -235,15 +237,39 @@ function CargasInner() {
             Sube SIRE RCE/RVIE (TXT) o Contanet (XLSX), máximo 50 MB.
           </p>
         </div>
-        {puedeVerAlertas(roles) ? (
-          <Link
-            href={`/empresas/${empresaId}/alertas`}
-            className="rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-100"
-          >
-            Ver alertas
-          </Link>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {puedeVerAlertas(roles) ? (
+            <Link
+              href={`/empresas/${empresaId}/alertas`}
+              className="rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-100"
+            >
+              Ver alertas
+            </Link>
+          ) : null}
+          <LogoutButton />
+        </div>
       </header>
+
+      {DEMO_MODE ? (
+        <section
+          aria-label="Archivos de demo"
+          className="mt-6 rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950"
+        >
+          <h2 className="font-semibold">Archivos de demo</h2>
+          <p className="mt-1">
+            Usa los dos archivos de la carpeta{" "}
+            <code className="rounded bg-white px-1 py-0.5">
+              muestras\cruce\
+            </code>
+            : <code className="rounded bg-white px-1 py-0.5">compras_rce.txt</code>{" "}
+            (tipo SIRE RCE) y{" "}
+            <code className="rounded bg-white px-1 py-0.5">
+              compras_contanet.xlsx
+            </code>{" "}
+            (tipo Contanet), ambos del período 2026-11.
+          </p>
+        </section>
+      ) : null}
 
       <section className="mt-6 rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
         <form className="space-y-4" onSubmit={onSubmit}>

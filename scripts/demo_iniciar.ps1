@@ -303,9 +303,17 @@ Iniciar-Oculto "API" $Python `
 Iniciar-Oculto "worker ARQ" $Arq `
     @("app.workers.settings.WorkerSettings") `
     $Backend "worker"
-Iniciar-Oculto "frontend" $Npm `
-    @("run", "dev") `
-    $Frontend "frontend"
+
+# NEXT_PUBLIC_DEMO_MODE solo se activa aquí, para la demo local.
+# Nunca debe quedar activa fuera de la demo ni en producción.
+$env:NEXT_PUBLIC_DEMO_MODE = "true"
+try {
+    Iniciar-Oculto "frontend" $Npm `
+        @("run", "dev") `
+        $Frontend "frontend"
+} finally {
+    Remove-Item Env:\NEXT_PUBLIC_DEMO_MODE -ErrorAction SilentlyContinue
+}
 
 Esperar-Url "http://localhost:8000/health" 120 "la API"
 Esperar-Url "http://localhost:3000/login" 180 "el frontend"
@@ -332,7 +340,9 @@ Write-Host "  RCE (TXT):      $rce"
 Write-Host "  Contanet (XLSX): $contanet"
 Write-Host ""
 Write-Host "Empresa de demo: $EmpresaDemo (Empresa de Prueba 01)"
+Write-Host "El login muestra el recuadro 'Modo demo' con estos usuarios."
 Write-Host "Abre http://localhost:3000/login en el navegador."
+Write-Host "Para reiniciar los datos, usa DEMO_REINICIAR_DATOS.bat."
 Write-Host "Para cerrar todo, haz doble clic en DEMO_CERRAR.bat."
 Write-Host ""
 Write-Host "Esta ventana se puede cerrar; la demo sigue funcionando."
