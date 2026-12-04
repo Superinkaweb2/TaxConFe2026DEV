@@ -109,20 +109,29 @@ export default function MisEmpresasPage() {
               key={empresa.id}
               className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm"
             >
-              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p className="font-medium text-zinc-950">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <Link
+                  href={`/empresas/${empresa.id}`}
+                  className="group min-w-0 flex-1"
+                >
+                  <p className="font-medium text-zinc-950 group-hover:underline">
                     {empresa.razon_social}
                   </p>
                   <p className="text-sm text-zinc-600">
                     RUC {empresa.ruc}
                     {empresa.regimen ? ` · ${empresa.regimen}` : ""}
                   </p>
-                </div>
-                <div className="flex items-center gap-3">
+                </Link>
+                <div className="flex flex-wrap items-center gap-3">
                   <span className="text-xs font-medium uppercase tracking-wide text-zinc-500">
                     {empresa.activo ? "activa" : "inactiva"}
                   </span>
+                  <Link
+                    href={`/empresas/${empresa.id}`}
+                    className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium text-zinc-950 hover:bg-zinc-100"
+                  >
+                    Panel
+                  </Link>
                   {puedeVerAlertas(empresa.roles) ? (
                     <Link
                       href={`/empresas/${empresa.id}/alertas`}
