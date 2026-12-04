@@ -7,7 +7,6 @@ import { useRouter } from "next/navigation";
 import { BrandText } from "@/components/BrandText";
 import { API_URL } from "@/lib/api";
 import { setToken } from "@/lib/auth";
-import { DEMO_MODE, DEMO_PASSWORD, DEMO_USERS } from "@/lib/demo";
 
 type LoginResponse = {
   access_token: string;
@@ -68,22 +67,12 @@ export default function LoginPage() {
     }
   }
 
-  function usarUsuario(demoEmail: string) {
-    setEmail(demoEmail);
-    setPassword(DEMO_PASSWORD);
-    setError(null);
-  }
-
   return (
     <main className="flex min-h-screen items-center justify-center bg-zinc-50 px-4 py-8">
       <section className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm">
-        <BrandText className="text-2xl text-zinc-950" />
-        <h1 className="mt-4 text-2xl font-semibold tracking-tight text-zinc-950">
-          Iniciar sesión
+        <h1 className="text-2xl text-zinc-950">
+          <BrandText />
         </h1>
-        <p className="mt-2 text-sm text-zinc-600">
-          Accede a tus empresas y al cumplimiento tributario.
-        </p>
 
         <form className="mt-6 space-y-4" onSubmit={onSubmit}>
           <div className="space-y-1.5">
@@ -135,53 +124,6 @@ export default function LoginPage() {
             {pending ? "Entrando..." : "Entrar"}
           </button>
         </form>
-
-        {DEMO_MODE ? (
-          <section
-            aria-label="Modo demo"
-            className="mt-6 rounded-xl border border-sky-200 bg-sky-50 p-4"
-          >
-            <h2 className="font-semibold text-sky-950">Modo demo</h2>
-            <p className="mt-1 text-sm text-sky-900">
-              Elige un usuario de prueba. El botón rellena el correo y la
-              contraseña de seed; después pulsa Entrar.
-            </p>
-            <ul className="mt-3 space-y-3">
-              {DEMO_USERS.map((usuario) => (
-                <li
-                  key={usuario.email}
-                  className="rounded-lg border border-sky-200 bg-white p-3"
-                >
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <p className="text-sm font-semibold text-zinc-950">
-                        {usuario.etiqueta}
-                      </p>
-                      <p className="text-sm text-zinc-600">
-                        {usuario.descripcion}
-                      </p>
-                      <p className="mt-1 text-xs text-zinc-500">
-                        {usuario.email}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => usarUsuario(usuario.email)}
-                      aria-label={`Usar este usuario ${usuario.email}`}
-                      data-testid={`demo-usar-${usuario.rol}`}
-                      className="shrink-0 rounded-lg border border-sky-300 bg-sky-100 px-3 py-1.5 text-sm font-medium text-sky-950 hover:bg-sky-200"
-                    >
-                      Usar este usuario
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-3 text-xs text-sky-900">
-              Contraseña de demo: <code>{DEMO_PASSWORD}</code>
-            </p>
-          </section>
-        ) : null}
       </section>
     </main>
   );

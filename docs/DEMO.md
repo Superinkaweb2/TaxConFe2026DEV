@@ -8,14 +8,11 @@ Guía corta para presentar la demo en Windows 11. Usa solo datos ficticios.
 2. Espera el mensaje **DEMO LISTA**. El script abre solo
    `http://localhost:3000/login` y muestra en pantalla los usuarios, la
    contraseña y la ruta completa de los dos archivos de demo.
-3. En el login aparece el recuadro **Modo demo** con los cuatro usuarios. El
-   botón **Usar este usuario** rellena el correo y la contraseña; después pulsa
-   **Entrar**.
+3. En el login escribe uno de los usuarios de la tabla y la contraseña; después
+   pulsa **Entrar**.
 
-`DEMO_INICIAR.bat` arranca el frontend con `NEXT_PUBLIC_DEMO_MODE=true` para
-mostrar el recuadro de demo. Esa variable vale `false` por defecto y **nunca**
-debe activarse fuera de la demo ni en producción: expone usuarios y la
-contraseña de seed.
+Las credenciales de prueba solo se muestran en la ventana de
+`DEMO_INICIAR.bat` y en este documento.
 
 Contraseña de todos los usuarios: `taxconfe-seed-123!`
 
@@ -32,12 +29,12 @@ sesión** está en el encabezado de todas las pantallas.
 
 ## Recorrido en 6 pasos
 
-1. Entra como `revisor@example.test` (con el botón **Usar este usuario**).
+1. Entra como `revisor@example.test` escribiendo su correo y la contraseña.
    Como solo tiene una empresa, entra directo al panel de **Empresa de Prueba
    01**.
-2. Pulsa **Subir archivos**. En modo demo verás el aviso con los dos archivos.
-   Sube `muestras\cruce\compras_rce.txt` con tipo **SIRE RCE (TXT)** y período
-   **2026-11**. Espera a que la carga quede **procesada**.
+2. Pulsa **Subir archivos**. Sube `muestras\cruce\compras_rce.txt` con tipo
+   **SIRE RCE (TXT)** y período **2026-11**. Espera a que la carga quede
+   **procesada**.
 3. Sube `muestras\cruce\compras_contanet.xlsx` con tipo **Contanet (XLSX)** y
    el mismo período **2026-11**. Espera a que quede **procesada**.
 4. Vuelve al panel de la empresa y pulsa **Ver alertas**. Si el cruce aún no
