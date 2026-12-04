@@ -26,6 +26,7 @@ dependencies = [
     "python-multipart>=0.0.20",
     "PyYAML>=6.0",
     "httpx>=0.28",
+    "pypdf>=6.0",
     "pytest>=8.3",
 ]
 

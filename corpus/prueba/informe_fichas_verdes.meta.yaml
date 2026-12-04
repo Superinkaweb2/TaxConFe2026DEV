@@ -1,0 +1,12 @@
+nivel: 2
+tipo: informe_sunat
+titulo: "[PRUEBA] Informe ficticio sobre fichas verdes; no es norma real"
+numero: "PRUEBA-INFORME-002"
+emisor: "Mesa de análisis ficticia del corpus"
+fecha_publicacion: 2026-03-01
+vigente_desde: 2026-03-01
+url_oficial: "https://example.test/prueba/informe-fichas-verdes"
+tema: "fichas-verdes"
+postura: "ficha-verde-exclusiva"
+es_prueba: true
+verificado: true

@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     database_url_app: str = (
         "postgresql+asyncpg://chullpi_app:chullpi_app_pw@localhost:5432/chullpi"
     )
+    database_url_rag: str = (
+        "postgresql+asyncpg://chullpi_rag:chullpi_rag_pw@localhost:5432/chullpi"
+    )
 
     redis_url: str = "redis://localhost:6379/0"
 
@@ -51,10 +54,12 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 60
 
     llm_provider: str = "ollama"
-    llm_model: str = "qwen2.5:3b"
+    llm_model: str = ""
     embed_provider: str = "ollama"
-    embed_model: str = "nomic-embed-text"
+    embed_model: str = ""
     ollama_url: str = "http://localhost:11434"
+    ollama_timeout_seconds: float = 30.0
+    rag_min_similarity: float = 0.55
 
 
 @lru_cache

@@ -1,0 +1,13 @@
+nivel: 1
+tipo: norma
+titulo: "[PRUEBA] Norma ficticia del Impuesto Verde de Ejemplo; no es norma real"
+numero: "PRUEBA-NORMA-001"
+emisor: "Oficina ficticia para pruebas del corpus"
+sigla: "IVE"
+fecha_publicacion: 2026-01-15
+vigente_desde: 2026-02-01
+url_oficial: "https://example.test/prueba/norma-impuesto-verde"
+tema: "impuesto-verde"
+postura: "regla-general"
+es_prueba: true
+verificado: true

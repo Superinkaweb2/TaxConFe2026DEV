@@ -1,0 +1,14 @@
+nivel: 1
+tipo: norma
+titulo: "[PRUEBA] Norma ficticia derogada del Libro Celeste; no es norma real"
+numero: "PRUEBA-NORMA-DEROGADA-005"
+emisor: "Archivo ficticio del corpus"
+sigla: "LCE"
+fecha_publicacion: 2020-01-01
+vigente_desde: 2020-01-01
+vigente_hasta: 2020-12-31
+url_oficial: "https://example.test/prueba/libro-celeste-derogado"
+tema: "libro-celeste"
+postura: "registro-historico"
+es_prueba: true
+verificado: true

@@ -1,0 +1,12 @@
+nivel: 3
+tipo: rtf_observancia
+titulo: "[PRUEBA] Precedente ficticio que permite incluir podas; no es norma real"
+numero: "PRUEBA-PRECEDENTE-003"
+emisor: "Tribunal imaginario de pruebas"
+fecha_publicacion: 2026-04-01
+vigente_desde: 2026-04-01
+url_oficial: "https://example.test/prueba/poda-permitida"
+tema: "podas-en-ficha-verde"
+postura: "permite-incluir"
+es_prueba: true
+verificado: true

@@ -38,6 +38,7 @@ TEST_REDIS_DB = "1"
 _DEFAULTS = {
     "DATABASE_URL_OWNER": "postgresql+asyncpg://chullpi:chullpi@localhost:5432/chullpi",
     "DATABASE_URL_APP": "postgresql+asyncpg://chullpi_app:chullpi_app_pw@localhost:5432/chullpi",
+    "DATABASE_URL_RAG": "postgresql+asyncpg://chullpi_rag:chullpi_rag_pw@localhost:5432/chullpi",
     "REDIS_URL": "redis://localhost:6379/0",
 }
 
@@ -86,6 +87,7 @@ DATABASE_URL_OWNER_TEST = _url_con_base(
     _valor_dev("DATABASE_URL_OWNER"), TEST_DB_NAME
 )
 DATABASE_URL_APP_TEST = _url_con_base(_valor_dev("DATABASE_URL_APP"), TEST_DB_NAME)
+DATABASE_URL_RAG_TEST = _url_con_base(_valor_dev("DATABASE_URL_RAG"), TEST_DB_NAME)
 REDIS_URL_TEST = _url_redis_con_db(_valor_dev("REDIS_URL"), TEST_REDIS_DB)
 
 # Guardia temprana: si la derivación no apunta a chullpi_test, no se ejecuta
@@ -93,6 +95,7 @@ REDIS_URL_TEST = _url_redis_con_db(_valor_dev("REDIS_URL"), TEST_REDIS_DB)
 for _nombre, _url in (
     ("DATABASE_URL_OWNER", DATABASE_URL_OWNER_TEST),
     ("DATABASE_URL_APP", DATABASE_URL_APP_TEST),
+    ("DATABASE_URL_RAG", DATABASE_URL_RAG_TEST),
 ):
     if make_url(_url).database != TEST_DB_NAME:
         raise pytest.UsageError(
@@ -102,6 +105,7 @@ for _nombre, _url in (
 
 os.environ["DATABASE_URL_OWNER"] = DATABASE_URL_OWNER_TEST
 os.environ["DATABASE_URL_APP"] = DATABASE_URL_APP_TEST
+os.environ["DATABASE_URL_RAG"] = DATABASE_URL_RAG_TEST
 os.environ["REDIS_URL"] = REDIS_URL_TEST
 
 
@@ -147,6 +151,7 @@ async def _verificar_base_activa() -> None:
     for nombre, url in (
         ("dueño", DATABASE_URL_OWNER_TEST),
         ("app", DATABASE_URL_APP_TEST),
+        ("rag", DATABASE_URL_RAG_TEST),
     ):
         engine = create_async_engine(url)
         try:
@@ -175,10 +180,12 @@ def base_de_pruebas_aislada() -> None:
     if (
         make_url(settings.database_url_owner).database != TEST_DB_NAME
         or make_url(settings.database_url_app).database != TEST_DB_NAME
+        or make_url(settings.database_url_rag).database != TEST_DB_NAME
     ):
         pytest.exit(
             "ABORTADO: settings no apunta a chullpi_test; "
-            f"owner={settings.database_url_owner!r}, app={settings.database_url_app!r}",
+            f"owner={settings.database_url_owner!r}, app={settings.database_url_app!r}, "
+            f"rag={settings.database_url_rag!r}",
             returncode=2,
         )
 

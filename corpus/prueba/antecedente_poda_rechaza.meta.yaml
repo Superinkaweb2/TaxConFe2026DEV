@@ -1,0 +1,12 @@
+nivel: 4
+tipo: rtf
+titulo: "[PRUEBA] Antecedente ficticio que rechaza incluir podas; no es norma real"
+numero: "PRUEBA-ANTECEDENTE-004"
+emisor: "Panel imaginario de revisión"
+fecha_publicacion: 2026-04-02
+vigente_desde: 2026-04-02
+url_oficial: "https://example.test/prueba/poda-rechazada"
+tema: "podas-en-ficha-verde"
+postura: "no-permite-incluir"
+es_prueba: true
+verificado: true

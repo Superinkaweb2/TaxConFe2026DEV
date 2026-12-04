@@ -1,0 +1,12 @@
+nivel: 5
+tipo: boletin
+titulo: "[PRUEBA] Boletín ficticio de comentarios verdes; no es norma real"
+numero: "PRUEBA-BOLETIN-006"
+emisor: "Redacción imaginaria del corpus"
+fecha_publicacion: 2026-05-01
+vigente_desde: 2026-05-01
+url_oficial: "https://example.test/prueba/boletin-comentario-verde"
+tema: "podas-en-ficha-verde"
+postura: "comentario-editorial"
+es_prueba: true
+verificado: true
