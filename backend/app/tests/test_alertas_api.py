@@ -433,6 +433,11 @@ def test_alertas_listado_filtros_limite_y_resumen() -> None:
                     "descartada": 0,
                     "obsoleta": 0,
                 }
+                assert data["por_regla"] == {
+                    CODIGO_A1: 2,
+                    CODIGO_A2: 1,
+                    CODIGO_A3: 1,
+                }
 
                 resumen_denied = await client.get(
                     f"/empresas/{EMPRESA_A}/alertas/resumen",

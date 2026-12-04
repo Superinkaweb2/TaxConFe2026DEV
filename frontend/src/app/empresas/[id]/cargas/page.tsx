@@ -1,10 +1,17 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useState, useTransition } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 
 import { API_URL } from "@/lib/api";
+import { puedeVerAlertas } from "@/lib/alertas";
 import { getToken } from "@/lib/auth";
+
+type EmpresaAcceso = {
+  id: string;
+  roles: string[];
+};
 
 type Carga = {
   id: string;
@@ -103,11 +110,38 @@ function CargasInner() {
   const [anioMes, setAnioMes] = useState(mesActual);
   const [archivo, setArchivo] = useState<File | null>(null);
   const [cargas, setCargas] = useState<Carga[]>([]);
+  const [roles, setRoles] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [, startTransition] = useTransition();
+
+  useEffect(() => {
+    let cancelado = false;
+    const token = getToken();
+    if (!token) return;
+
+    async function cargarRoles() {
+      try {
+        const response = await fetch(`${API_URL}/empresas`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!response.ok) return;
+        const body = (await response.json()) as EmpresaAcceso[];
+        if (!cancelado) {
+          setRoles(body.find((item) => item.id === empresaId)?.roles ?? []);
+        }
+      } catch {
+        // El enlace a alertas simplemente no se muestra si no hay roles.
+      }
+    }
+
+    void cargarRoles();
+    return () => {
+      cancelado = true;
+    };
+  }, [empresaId]);
 
   const loadCargas = useCallback(async () => {
     const token = getToken();
@@ -184,13 +218,29 @@ function CargasInner() {
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-4xl bg-zinc-50 px-4 py-8 sm:px-6">
-      <header>
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-950">
-          Cargas de la empresa
-        </h1>
-        <p className="mt-1 text-sm text-zinc-600">
-          Sube SIRE RCE/RVIE (TXT) o Contanet (XLSX), máximo 50 MB.
-        </p>
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <Link
+            href="/empresas"
+            className="text-sm font-medium text-zinc-600 hover:text-zinc-950"
+          >
+            ← Mis empresas
+          </Link>
+          <h1 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
+            Cargas de la empresa
+          </h1>
+          <p className="mt-1 text-sm text-zinc-600">
+            Sube SIRE RCE/RVIE (TXT) o Contanet (XLSX), máximo 50 MB.
+          </p>
+        </div>
+        {puedeVerAlertas(roles) ? (
+          <Link
+            href={`/empresas/${empresaId}/alertas`}
+            className="rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-100"
+          >
+            Ver alertas
+          </Link>
+        ) : null}
       </header>
 
       <section className="mt-6 rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">

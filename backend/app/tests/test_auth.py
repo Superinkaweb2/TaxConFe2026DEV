@@ -91,6 +91,7 @@ def test_cliente_empresa_a_no_ve_empresa_b() -> None:
         assert EMPRESA_B not in ids
         assert len(empresas) == 1
         assert "20000000002" not in rucs
+        assert empresas[0]["roles"] == ["cliente"]
 
     try:
         _run(run())
@@ -110,6 +111,7 @@ def test_admin_ff_ve_todas_las_empresas() -> None:
         empresas = response.json()
         assert len(empresas) == 9
         assert {e["id"] for e in empresas} >= {EMPRESA_A, EMPRESA_B}
+        assert all("admin" in e["roles"] for e in empresas)
 
     try:
         _run(run())

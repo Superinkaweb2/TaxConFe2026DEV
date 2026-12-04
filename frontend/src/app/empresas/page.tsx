@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { API_URL } from "@/lib/api";
+import { puedeVerAlertas } from "@/lib/alertas";
 import { clearToken, getToken } from "@/lib/auth";
 
 type Empresa = {
@@ -15,6 +16,7 @@ type Empresa = {
   config: Record<string, unknown>;
   activo: boolean;
   creado_en: string | null;
+  roles: string[];
 };
 
 export default function MisEmpresasPage() {
@@ -121,6 +123,14 @@ export default function MisEmpresasPage() {
                   <span className="text-xs font-medium uppercase tracking-wide text-zinc-500">
                     {empresa.activo ? "activa" : "inactiva"}
                   </span>
+                  {puedeVerAlertas(empresa.roles) ? (
+                    <Link
+                      href={`/empresas/${empresa.id}/alertas`}
+                      className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium text-zinc-950 hover:bg-zinc-100"
+                    >
+                      Alertas
+                    </Link>
+                  ) : null}
                   <Link
                     href={`/empresas/${empresa.id}/cargas`}
                     className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium text-zinc-950 hover:bg-zinc-100"

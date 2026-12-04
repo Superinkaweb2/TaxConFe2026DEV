@@ -81,6 +81,7 @@ class AlertaResumenResponse(BaseModel):
     total: int
     por_severidad: dict[str, int]
     por_estado: dict[str, int]
+    por_regla: dict[str, int]
 
 
 class CambioEstadoRequest(BaseModel):
@@ -345,16 +346,17 @@ async def resumen_alertas(
     result = await session.execute(
         text(
             f"""
-            SELECT severidad::text, estado, count(*) AS total
+            SELECT severidad::text, estado, regla_codigo, count(*) AS total
             FROM alerta
             WHERE {" AND ".join(conditions)}
-            GROUP BY severidad, estado
+            GROUP BY severidad, estado, regla_codigo
             """
         ),
         params,
     )
     por_severidad = {severidad: 0 for severidad in SEVERIDADES}
     por_estado = {estado: 0 for estado in ESTADOS}
+    por_regla: dict[str, int] = {}
     total = 0
     for row in result.mappings().all():
         cantidad = int(row["total"])
@@ -365,6 +367,8 @@ async def resumen_alertas(
         por_estado[str(row["estado"])] = (
             por_estado.get(str(row["estado"]), 0) + cantidad
         )
+        codigo = str(row["regla_codigo"])
+        por_regla[codigo] = por_regla.get(codigo, 0) + cantidad
 
     return AlertaResumenResponse(
         empresa_id=empresa_id,
@@ -372,6 +376,7 @@ async def resumen_alertas(
         total=total,
         por_severidad=por_severidad,
         por_estado=por_estado,
+        por_regla=por_regla,
     )
 
 
