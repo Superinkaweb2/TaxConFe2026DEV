@@ -66,6 +66,58 @@ def _tenant_rls_sql() -> str:
     """
 
 
+def _rol_usado_en_otra_base(bind, app_role: str) -> bool:
+    """Indica si otra base del clúster aún depende de `app_role`.
+
+    El rol `chullpi_app` es global al servidor PostgreSQL. Si se hace downgrade
+    en una base mientras otra (por ejemplo, la de desarrollo) conserva grants,
+    ownership o privilegios, borrarlo rompería esa otra base. Se revisan las
+    dependencias compartidas (`pg_shdepend`), la propiedad de otras bases y sus
+    privilegios directos (`pg_database.datacl`).
+    """
+    return bool(
+        bind.scalar(
+            sa.text(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_shdepend d
+                    JOIN pg_database db ON db.oid = d.dbid
+                    WHERE d.refclassid = 'pg_authid'::regclass
+                      AND d.refobjid = (
+                          SELECT oid FROM pg_roles WHERE rolname = :rol
+                      )
+                      AND d.dbid <> 0
+                      AND db.datname <> current_database()
+                )
+                OR EXISTS (
+                    SELECT 1
+                    FROM pg_database db
+                    WHERE db.datname <> current_database()
+                      AND db.datdba = (
+                          SELECT oid FROM pg_roles WHERE rolname = :rol
+                      )
+                )
+                OR EXISTS (
+                    SELECT 1
+                    FROM pg_database db
+                    WHERE db.datname <> current_database()
+                      AND db.datacl IS NOT NULL
+                      AND EXISTS (
+                          SELECT 1
+                          FROM aclexplode(db.datacl) acl
+                          WHERE acl.grantee = (
+                              SELECT oid FROM pg_roles WHERE rolname = :rol
+                          )
+                      )
+                )
+                """
+            ),
+            {"rol": app_role},
+        )
+    )
+
+
 def upgrade() -> None:
     """Crea chullpi_app, otorga DML y fuerza aislamiento multi-tenant."""
     from app.core.config import settings
@@ -80,10 +132,26 @@ def upgrade() -> None:
     quoted_database = bind.dialect.identifier_preparer.quote(database_name)
     password_literal = _sql_literal(app_password)
 
+    # El rol es del clúster, no de una base: la migración puede correr en
+    # chullpi y después en chullpi_test. Crearlo solo si no existe mantiene el
+    # mismo efecto y permite migrar varias bases con el mismo servidor.
     op.execute(
-        f"CREATE ROLE {quoted_role} "
-        f"LOGIN PASSWORD {password_literal} "
-        f"NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
+        f"""
+        DO $rol$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_roles WHERE rolname = {_sql_literal(app_role)}
+            ) THEN
+                EXECUTE format(
+                    'CREATE ROLE %I LOGIN PASSWORD %L '
+                    'NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS',
+                    {_sql_literal(app_role)},
+                    {password_literal}
+                );
+            END IF;
+        END
+        $rol$;
+        """
     )
 
     op.execute(f"GRANT CONNECT ON DATABASE {quoted_database} TO {quoted_role}")
@@ -148,7 +216,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Revierte RLS, privilegios y elimina chullpi_app."""
+    """Revierte RLS y privilegios; solo borra chullpi_app si nadie más lo usa.
+
+    El rol es del clúster: si otra base todavía tiene grants u objetos que
+    dependen de él, se conserva y se emite un NOTICE. Para eliminarlo hay que
+    hacer downgrade en todas las bases que lo usan y luego `DROP ROLE` a mano.
+    """
     from app.core.config import settings
 
     bind = op.get_bind()
@@ -195,4 +268,18 @@ def downgrade() -> None:
     op.execute(f"REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM {quoted_role}")
     op.execute(f"REVOKE USAGE ON SCHEMA public FROM {quoted_role}")
     op.execute(f"REVOKE CONNECT ON DATABASE {quoted_database} FROM {quoted_role}")
-    op.execute(f"DROP ROLE IF EXISTS {quoted_role}")
+
+    if _rol_usado_en_otra_base(bind, app_role):
+        op.execute(
+            f"""
+            DO $proteccion$
+            BEGIN
+                RAISE NOTICE
+                    'Se conserva el rol % porque otra base del cluster lo usa',
+                    {_sql_literal(app_role)};
+            END
+            $proteccion$;
+            """
+        )
+    else:
+        op.execute(f"DROP ROLE IF EXISTS {quoted_role}")
