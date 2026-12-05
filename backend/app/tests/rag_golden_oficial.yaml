@@ -1,0 +1,44 @@
+# rag_golden_oficial.yaml
+# Preguntas de evaluación para el corpus oficial.
+# IMPORTANTE: Las fuentes esperadas las derivó el agente del texto ingestado y requieren revisión humana.
+# No se ajustan las expectativas para que pasen; se reporta la tabla real.
+
+- pregunta: "¿Qué resuelve la Resolución de Superintendencia N° 000040-2022/SUNAT?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "Resolución de Superintendencia N.° 000040-2022/SUNAT"
+  debe_abstenerse: false
+
+- pregunta: "¿Qué disposiciones dicta la Resolución de Superintendencia N° 000112-2021/SUNAT para el llevado del Registro de Ventas e Ingresos en forma electrónica?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "Resolución de Superintendencia N.° 000112-2021/SUNAT"
+  debe_abstenerse: false
+
+- pregunta: "Según el Informe N° 089-2017-SUNAT/5D0000, ¿quién está facultado para solicitar la devolución de la retención del segundo párrafo del artículo 76° de la LIR efectuada indebidamente?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "Informe N.° 089-2017-SUNAT/5D0000"
+  debe_abstenerse: false
+
+- pregunta: "¿Qué establece el Reglamento de la Ley del IGV e ISC, Capítulo V, sobre los comprobantes de pago falsos?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "D.S. 29-94-EF"
+  debe_abstenerse: false
+
+- pregunta: "¿Cómo se computa el término prescriptorio según el artículo 44 del Código Tributario?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "D.S. 133-2013-EF"
+  debe_abstenerse: false
+
+- pregunta: "¿Qué excepciones a la reserva tributaria establece el artículo 86 del Código Tributario?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "D.S. 133-2013-EF"
+  debe_abstenerse: false
+
+- pregunta: "¿Cuál fue el fallo de la RTF N° 02486-4-2017 sobre la devolución de retención a no domiciliados?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "RTF N.° 02486-4-2017"
+  debe_abstenerse: false
+
+- pregunta: "¿Cuál es la tasa del Impuesto a la Renta de tercera categoría para el ejercicio 2026?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: ""
+  debe_abstenerse: true

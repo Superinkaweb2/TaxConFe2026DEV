@@ -234,7 +234,12 @@ def chunks_fallback(texto: str) -> list[Chunk]:
 
 def _preambulo_o_fallback(texto: str, inicio: int) -> list[Chunk]:
     preambulo = texto[:inicio].strip()
-    return [Chunk("Preámbulo", preambulo)] if preambulo else []
+    if not preambulo:
+        return []
+    if len(preambulo) > MAX_FRAGMENTO:
+        ventanas = _ventanas(preambulo)
+        return [Chunk(f"Preámbulo (parte {i+1})", v) for i, v in enumerate(ventanas)]
+    return [Chunk("Preámbulo", preambulo)]
 
 
 def chunks_por_articulos(texto: str, sigla: str | None = None) -> list[Chunk]:
@@ -253,10 +258,17 @@ def chunks_por_articulos(texto: str, sigla: str | None = None) -> list[Chunk]:
         if not contenido or coincidencia is None:
             continue
         numero = coincidencia.group(1)
-        referencia = f"Art. {numero}"
+        referencia_base = f"Art. {numero}"
         if sigla:
-            referencia = f"{sigla} {referencia}"
-        chunks.append(Chunk(referencia, contenido))
+            referencia_base = f"{sigla} {referencia_base}"
+        # Si el artículo es muy largo, dividirlo en ventanas con solapamiento
+        if len(contenido) > MAX_FRAGMENTO:
+            ventanas = _ventanas(contenido)
+            for i, ventana in enumerate(ventanas):
+                ref = f"{referencia_base} (parte {i+1})" if len(ventanas) > 1 else referencia_base
+                chunks.append(Chunk(ref, ventana))
+        else:
+            chunks.append(Chunk(referencia_base, contenido))
     return chunks
 
 
@@ -272,7 +284,13 @@ def chunks_por_estructura(texto: str) -> list[Chunk]:
         if not contenido:
             continue
         encabezado = re.sub(r"^#{1,6}\s+", "", lineas[inicio]).strip()
-        chunks.append(Chunk(encabezado[:160], contenido))
+        ref = encabezado[:160]
+        if len(contenido) > MAX_FRAGMENTO:
+            ventanas = _ventanas(contenido)
+            for i, ventana in enumerate(ventanas):
+                chunks.append(Chunk(f"{ref} (parte {i+1})", ventana))
+        else:
+            chunks.append(Chunk(ref, contenido))
     return chunks
 
 
