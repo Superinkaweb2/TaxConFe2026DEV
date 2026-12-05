@@ -6,7 +6,11 @@ from app.rag.providers.base import (
     ProveedorNoDisponibleError,
     ProveedorTimeoutError,
 )
-from app.rag.providers.fake import FakeEmbeddingProvider, FakeLLMProvider
+from app.rag.providers.fake import (
+    FakeEmbeddingProvider,
+    FakeLLMProvider,
+    FakeLLMProviderGuion,
+)
 from app.rag.retrieve import Fragmento, recuperar
 from app.rag.service import (
     TEXTO_EXTRACTIVO,
@@ -228,6 +232,29 @@ def test_conflicto_muestra_ambas_posturas_y_niveles_sin_nivel_cinco() -> None:
             assert {cita["nivel"] for cita in resultado["citas"]} == {3, 4}
             assert "Nivel 3" in resultado["respuesta"]
             assert "Nivel 4" in resultado["respuesta"]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_guion_fake_abstencion_produce_abstencion() -> None:
+    async def run() -> None:
+        await asegurar_corpus_prueba()
+        engine = engine_rag()
+        try:
+            llm = FakeLLMProviderGuion({"ficha verde": "abstencion"})
+            resultado = await responder(
+                PREGUNTA_FICHA,
+                FECHA,
+                ProveedoresRAG(llm, FakeEmbeddingProvider()),
+                engine,
+            )
+            assert resultado["abstencion"] is True
+            assert resultado["modo"] == "abstencion"
+            assert resultado["motivo_abstencion"] == "EVIDENCIA_BAJA"
+            assert "No encontré evidencia" in resultado["respuesta"]
+            assert llm.call_count == 1
         finally:
             await engine.dispose()
 

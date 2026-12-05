@@ -1,0 +1,890 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import {
+  type FormEvent,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+
+import { BrandText } from "@/components/BrandText";
+import { LogoutButton } from "@/components/LogoutButton";
+import { API_URL } from "@/lib/api";
+import {
+  type CitaAsistente,
+  type FragmentoUsado,
+  type FuenteCorpus,
+  type RespuestaAsistente,
+  MODO_LABEL,
+  NIVEL_CLASS,
+  puedeUsarAsistente,
+  textoMotivoAbstencion,
+  textoMotivoModo,
+} from "@/lib/asistente";
+import { clearToken, getToken } from "@/lib/auth";
+
+type Empresa = {
+  id: string;
+  ruc: string;
+  razon_social: string;
+  roles: string[];
+};
+
+type Mensaje =
+  | { id: string; rol: "usuario"; texto: string }
+  | { id: string; rol: "asistente"; respuesta: RespuestaAsistente }
+  | { id: string; rol: "error"; texto: string };
+
+const PREGUNTAS_SUGERIDAS = [
+  "¿Qué acredita la ficha verde de prueba?",
+  "¿Qué postura permite incluir la poda imaginaria en la ficha verde de prueba?",
+  "¿Quiénes son los sujetos obligados según el artículo 2 del ejemplo del cartel verde imaginario?",
+  "¿Qué comentario editorial hace el boletín sobre el Impuesto Verde de Ejemplo?",
+] as const;
+
+const MODO_CLASS: Record<string, string> = {
+  redactado: "border-emerald-200 bg-emerald-50 text-emerald-800",
+  extractivo: "border-sky-200 bg-sky-50 text-sky-800",
+  abstencion: "border-amber-200 bg-amber-50 text-amber-800",
+};
+
+class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function leerDetalleError(response: Response): Promise<string | null> {
+  try {
+    const body: unknown = await response.json();
+    if (body && typeof body === "object" && "detail" in body) {
+      const detail = (body as { detail?: unknown }).detail;
+      if (typeof detail === "string") return detail;
+      if (Array.isArray(detail)) {
+        return detail
+          .map((item) => {
+            if (item && typeof item === "object" && "msg" in item) {
+              return String((item as { msg?: unknown }).msg);
+            }
+            return String(item);
+          })
+          .join(" ");
+      }
+    }
+  } catch {
+    // Respuesta sin JSON: se usa el mensaje genérico.
+  }
+  return null;
+}
+
+async function pedir<T>(
+  ruta: string,
+  token: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch(`${API_URL}${ruta}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+  });
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      (await leerDetalleError(response)) ?? "La API devolvió un error.",
+    );
+  }
+  return (await response.json()) as T;
+}
+
+function BadgeModo({ modo }: { modo: string }) {
+  const etiqueta = MODO_LABEL[modo as keyof typeof MODO_LABEL] ?? modo;
+  const clase =
+    MODO_CLASS[modo] ?? "border-zinc-200 bg-zinc-100 text-zinc-700";
+  return (
+    <span
+      data-testid="modo"
+      className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${clase}`}
+    >
+      {etiqueta}
+    </span>
+  );
+}
+
+function CitaCard({ cita }: { cita: CitaAsistente }) {
+  const nivelClase =
+    NIVEL_CLASS[cita.nivel] ?? "border-zinc-200 bg-zinc-100 text-zinc-700";
+  return (
+    <li className="rounded-xl border border-zinc-200 bg-white p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${nivelClase}`}
+        >
+          {cita.nivel_etiqueta}
+        </span>
+        {cita.es_prueba ? (
+          <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+            Documento ficticio de prueba
+          </span>
+        ) : null}
+      </div>
+      <p className="mt-2 text-sm font-semibold text-zinc-950">{cita.titulo}</p>
+      <p className="mt-0.5 text-xs text-zinc-500">
+        {cita.numero ?? "Sin número"}
+        {cita.referencia ? ` · ${cita.referencia}` : ""}
+      </p>
+      <blockquote className="mt-3 border-l-2 border-zinc-300 pl-3 text-sm leading-6 text-zinc-700">
+        «{cita.cita_textual}»
+      </blockquote>
+      {cita.url_oficial ? (
+        <a
+          href={cita.url_oficial}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-2 inline-block text-xs font-medium text-sky-700 underline-offset-2 hover:underline"
+        >
+          Ver fuente oficial ↗
+        </a>
+      ) : null}
+    </li>
+  );
+}
+
+function FragmentoResumen({ fragmento }: { fragmento: FragmentoUsado }) {
+  const nivelClase =
+    NIVEL_CLASS[fragmento.nivel] ??
+    "border-zinc-200 bg-zinc-100 text-zinc-700";
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-600">
+      <span className="flex flex-wrap items-center gap-2">
+        <span
+          className={`inline-flex rounded-full border px-2 py-0.5 font-medium ${nivelClase}`}
+        >
+          {fragmento.nivel_etiqueta}
+        </span>
+        <span className="font-medium text-zinc-800">
+          {fragmento.numero ??
+            fragmento.referencia ??
+            `Fragmento ${fragmento.fragmento_id}`}
+        </span>
+      </span>
+      <span className="tabular-nums">
+        score {fragmento.score.toFixed(3)}
+      </span>
+    </li>
+  );
+}
+
+function RespuestaCard({ respuesta }: { respuesta: RespuestaAsistente }) {
+  const citas = Array.isArray(respuesta.citas) ? respuesta.citas : [];
+  const fragmentos = Array.isArray(respuesta.fragmentos_usados)
+    ? respuesta.fragmentos_usados
+    : [];
+  const motivoModo =
+    textoMotivoModo(respuesta.motivo_modo) ||
+    "No se pudo validar una redacción; se muestran fragmentos literales de las fuentes.";
+
+  return (
+    <article
+      data-testid="respuesta"
+      className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex rounded-full bg-zinc-950 px-2.5 py-0.5 text-xs font-semibold text-white">
+          Asistente
+        </span>
+        <BadgeModo modo={respuesta.modo} />
+        {respuesta.conflicto ? (
+          <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+            Conflicto de posturas
+          </span>
+        ) : null}
+      </div>
+
+      <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-zinc-800">
+        {respuesta.respuesta}
+      </p>
+
+      {respuesta.abstencion ? (
+        <div
+          role="status"
+          data-testid="abstencion"
+          className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          <p className="font-semibold">Abstención</p>
+          <p className="mt-1">
+            {textoMotivoAbstencion(respuesta.motivo_abstencion)}
+          </p>
+        </div>
+      ) : null}
+
+      {respuesta.modo === "extractivo" ? (
+        <div
+          role="status"
+          data-testid="modo-extractivo"
+          className="mt-4 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900"
+        >
+          <p className="font-semibold">Modo extractivo</p>
+          <p className="mt-1">{motivoModo}</p>
+        </div>
+      ) : null}
+
+      {respuesta.conflicto ? (
+        <div
+          role="status"
+          data-testid="conflicto"
+          className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          <p className="font-semibold">Hay posturas distintas en las fuentes</p>
+          <p className="mt-1">
+            Revisa las citas y su nivel antes de concluir. El asistente no
+            resuelve el conflicto por sí mismo.
+          </p>
+        </div>
+      ) : null}
+
+      {citas.length > 0 ? (
+        <details
+          open
+          data-testid="citas"
+          className="mt-4 rounded-xl border border-zinc-200 bg-zinc-50"
+        >
+          <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-zinc-950">
+            Fuentes citadas ({citas.length})
+          </summary>
+          <ul className="space-y-2 border-t border-zinc-200 p-3">
+            {citas.map((cita) => (
+              <CitaCard
+                key={`${cita.fragmento_id}-${cita.chunk_id}`}
+                cita={cita}
+              />
+            ))}
+          </ul>
+        </details>
+      ) : null}
+
+      {fragmentos.length > citas.length ? (
+        <details className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50">
+          <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-zinc-950">
+            Fragmentos recuperados ({fragmentos.length})
+          </summary>
+          <ul className="space-y-2 border-t border-zinc-200 p-3">
+            {fragmentos.map((fragmento) => (
+              <FragmentoResumen
+                key={`${fragmento.fragmento_id}-${fragmento.chunk_id}`}
+                fragmento={fragmento}
+              />
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </article>
+  );
+}
+
+function FuentesPanel({
+  fuentes,
+  cargando,
+  error,
+}: {
+  fuentes: FuenteCorpus[];
+  cargando: boolean;
+  error: string | null;
+}) {
+  const resumen = cargando
+    ? "Cargando..."
+    : error
+      ? "No disponible"
+      : `${fuentes.length} fuente${fuentes.length === 1 ? "" : "s"}`;
+
+  return (
+    <details
+      data-testid="fuentes-panel"
+      className="mt-6 rounded-2xl border border-zinc-200 bg-white shadow-sm"
+    >
+      <summary className="flex cursor-pointer list-none flex-col gap-1 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <span>
+          <span className="block text-lg font-semibold text-zinc-950">
+            Fuentes del corpus
+          </span>
+          <span className="block text-sm text-zinc-600">
+            Normas, informes y RTF disponibles para citar. Pulsa para abrir o
+            cerrar.
+          </span>
+        </span>
+        <span className="text-sm font-medium text-zinc-500">{resumen}</span>
+      </summary>
+      <div className="border-t border-zinc-200 p-5">
+        {error ? (
+          <p role="alert" className="text-sm text-red-600">
+            {error}
+          </p>
+        ) : cargando ? (
+          <p className="text-sm text-zinc-600">Cargando fuentes...</p>
+        ) : fuentes.length === 0 ? (
+          <p className="text-sm text-zinc-600">
+            No hay fuentes cargadas en el corpus.
+          </p>
+        ) : (
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {fuentes.map((fuente) => {
+              const nivelClase =
+                NIVEL_CLASS[fuente.nivel] ??
+                "border-zinc-200 bg-zinc-100 text-zinc-700";
+              return (
+                <li
+                  key={fuente.id}
+                  className="rounded-xl border border-zinc-200 bg-zinc-50 p-4"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${nivelClase}`}
+                    >
+                      {fuente.nivel_etiqueta}
+                    </span>
+                    {fuente.es_prueba ? (
+                      <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+                        Ficticio de prueba
+                      </span>
+                    ) : null}
+                    {fuente.nivel === 5 ? (
+                      <span className="inline-flex rounded-full border border-zinc-300 bg-white px-2.5 py-0.5 text-xs font-medium text-zinc-600">
+                        No citable
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-2 text-sm font-semibold text-zinc-950">
+                    {fuente.titulo}
+                  </p>
+                  <p className="mt-0.5 text-xs text-zinc-500">
+                    {fuente.numero ?? "Sin número"} ·{" "}
+                    {fuente.cantidad_fragmentos} fragmento
+                    {fuente.cantidad_fragmentos === 1 ? "" : "s"}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function AsistentePanel() {
+  const params = useParams<{ id: string }>();
+  const empresaId = params.id;
+  const router = useRouter();
+
+  const [empresa, setEmpresa] = useState<Empresa | null>(null);
+  const [cargandoEmpresa, setCargandoEmpresa] = useState(true);
+  const [prohibido, setProhibido] = useState(false);
+  const [errorEmpresa, setErrorEmpresa] = useState<string | null>(null);
+
+  const [mensajes, setMensajes] = useState<Mensaje[]>([]);
+  const [pregunta, setPregunta] = useState("");
+  const [enviando, setEnviando] = useState(false);
+
+  const [fuentes, setFuentes] = useState<FuenteCorpus[]>([]);
+  const [fuentesCargando, setFuentesCargando] = useState(true);
+  const [fuentesError, setFuentesError] = useState<string | null>(null);
+
+  const finHistorialRef = useRef<HTMLDivElement | null>(null);
+  const solicitudRef = useRef<AbortController | null>(null);
+  const secuenciaRef = useRef(0);
+
+  const puedeUsar =
+    empresa !== null && puedeUsarAsistente(empresa.roles);
+
+  function nuevoId(): string {
+    secuenciaRef.current += 1;
+    return `mensaje-${secuenciaRef.current}`;
+  }
+
+  useEffect(() => {
+    let cancelado = false;
+    const token = getToken();
+    if (!token) {
+      router.replace("/login");
+      return () => {
+        cancelado = true;
+      };
+    }
+    const authToken = token;
+
+    async function cargarEmpresa() {
+      try {
+        const data = await pedir<Empresa>(
+          `/empresas/${empresaId}`,
+          authToken,
+        );
+        if (cancelado) return;
+        setEmpresa(data);
+      } catch (err) {
+        if (cancelado) return;
+        if (err instanceof ApiError && err.status === 401) {
+          clearToken();
+          router.replace("/login");
+          return;
+        }
+        if (
+          err instanceof ApiError &&
+          (err.status === 403 || err.status === 404)
+        ) {
+          setProhibido(true);
+          return;
+        }
+        setErrorEmpresa(
+          "No se pudo cargar la empresa. Revisa la conexión con la API.",
+        );
+      } finally {
+        if (!cancelado) setCargandoEmpresa(false);
+      }
+    }
+
+    void cargarEmpresa();
+    return () => {
+      cancelado = true;
+    };
+  }, [empresaId, router]);
+
+  useEffect(() => {
+    if (!puedeUsar) return;
+
+    const controller = new AbortController();
+    const token = getToken();
+    if (!token) {
+      router.replace("/login");
+      return () => controller.abort();
+    }
+    const authToken = token;
+
+    async function cargarFuentes() {
+      setFuentesCargando(true);
+      setFuentesError(null);
+      try {
+        const data = await pedir<FuenteCorpus[]>(
+          "/corpus/fuentes",
+          authToken,
+          controller.signal,
+        );
+        if (!controller.signal.aborted) setFuentes(data);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (err instanceof ApiError && err.status === 401) {
+          clearToken();
+          router.replace("/login");
+          return;
+        }
+        if (err instanceof ApiError && err.status === 403) {
+          setFuentesError(
+            "No tienes permiso para ver las fuentes del corpus.",
+          );
+          return;
+        }
+        setFuentesError("No se pudieron cargar las fuentes del corpus.");
+      } finally {
+        if (!controller.signal.aborted) setFuentesCargando(false);
+      }
+    }
+
+    void cargarFuentes();
+    return () => controller.abort();
+  }, [puedeUsar, router]);
+
+  useEffect(() => {
+    return () => {
+      solicitudRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (mensajes.length === 0 && !enviando) return;
+    finHistorialRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "end",
+    });
+  }, [enviando, mensajes]);
+
+  async function consultar(texto: string) {
+    const limpio = texto.trim();
+    if (!limpio || enviando || !puedeUsar || solicitudRef.current) return;
+
+    const token = getToken();
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+
+    const idUsuario = nuevoId();
+    setMensajes((prev) => [
+      ...prev,
+      { id: idUsuario, rol: "usuario", texto: limpio },
+    ]);
+    setPregunta("");
+    setEnviando(true);
+
+    const controller = new AbortController();
+    solicitudRef.current = controller;
+
+    try {
+      const response = await fetch(
+        `${API_URL}/empresas/${empresaId}/chat`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ pregunta: limpio }),
+          signal: controller.signal,
+        },
+      );
+
+      if (controller.signal.aborted) return;
+
+      if (!response.ok) {
+        if (response.status === 401) {
+          clearToken();
+          router.replace("/login");
+          return;
+        }
+        if (response.status === 403) {
+          setProhibido(true);
+          return;
+        }
+        const detalle = await leerDetalleError(response);
+        throw new ApiError(
+          response.status,
+          detalle ?? "No se pudo consultar el asistente.",
+        );
+      }
+
+      const data = (await response.json()) as RespuestaAsistente;
+      if (controller.signal.aborted) return;
+      const idAsistente = nuevoId();
+      setMensajes((prev) => [
+        ...prev,
+        { id: idAsistente, rol: "asistente", respuesta: data },
+      ]);
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return;
+      }
+      const textoError =
+        err instanceof ApiError
+          ? err.message
+          : "No se pudo consultar el asistente. Revisa la conexión con la API.";
+      const idError = nuevoId();
+      setMensajes((prev) => [
+        ...prev,
+        { id: idError, rol: "error", texto: textoError },
+      ]);
+    } finally {
+      if (!controller.signal.aborted) setEnviando(false);
+      if (solicitudRef.current === controller) solicitudRef.current = null;
+    }
+  }
+
+  function enviar(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void consultar(pregunta);
+  }
+
+  if (cargandoEmpresa) {
+    return (
+      <main className="mx-auto min-h-screen w-full max-w-5xl bg-zinc-50 px-4 py-8 sm:px-6">
+        <p className="text-zinc-600">Cargando el asistente...</p>
+      </main>
+    );
+  }
+
+  if (prohibido) {
+    return (
+      <main className="mx-auto min-h-screen w-full max-w-3xl bg-zinc-50 px-4 py-8 sm:px-6">
+        <header>
+          <div className="flex items-center justify-between gap-3">
+            <Link
+              href="/empresas"
+              className="text-sm font-medium text-zinc-600 hover:text-zinc-950"
+            >
+              ← Mis empresas
+            </Link>
+            <LogoutButton />
+          </div>
+          <BrandText className="mt-4 block text-xs uppercase tracking-[0.18em] text-zinc-500" />
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">
+            Asistente tributario
+          </h1>
+        </header>
+        <section
+          role="alert"
+          data-testid="acceso-denegado"
+          className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-6"
+        >
+          <h2 className="font-semibold text-amber-900">
+            No tienes acceso al asistente
+          </h2>
+          <p className="mt-2 text-sm text-amber-900">
+            No tienes acceso a esta empresa o tu rol no permite usar el
+            asistente. El asistente está disponible solo para administradores,
+            especialistas y revisores de FF.
+          </p>
+        </section>
+      </main>
+    );
+  }
+
+  if (errorEmpresa || !empresa) {
+    return (
+      <main className="mx-auto min-h-screen w-full max-w-3xl bg-zinc-50 px-4 py-8 sm:px-6">
+        <header>
+          <div className="flex items-center justify-between gap-3">
+            <Link
+              href="/empresas"
+              className="text-sm font-medium text-zinc-600 hover:text-zinc-950"
+            >
+              ← Mis empresas
+            </Link>
+            <LogoutButton />
+          </div>
+          <BrandText className="mt-4 block text-xs uppercase tracking-[0.18em] text-zinc-500" />
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">
+            Asistente tributario
+          </h1>
+        </header>
+        <section
+          role="alert"
+          className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-6"
+        >
+          <h2 className="font-semibold text-red-900">
+            No se pudo abrir el asistente
+          </h2>
+          <p className="mt-2 text-sm text-red-900">
+            {errorEmpresa ??
+              "No tienes acceso a esta empresa o no existe."}
+          </p>
+        </section>
+      </main>
+    );
+  }
+
+  if (!puedeUsar) {
+    return (
+      <main className="mx-auto min-h-screen w-full max-w-3xl bg-zinc-50 px-4 py-8 sm:px-6">
+        <header>
+          <div className="flex items-center justify-between gap-3">
+            <Link
+              href={`/empresas/${empresaId}`}
+              className="text-sm font-medium text-zinc-600 hover:text-zinc-950"
+            >
+              ← Volver al panel
+            </Link>
+            <LogoutButton />
+          </div>
+          <BrandText className="mt-4 block text-xs uppercase tracking-[0.18em] text-zinc-500" />
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">
+            Asistente tributario
+          </h1>
+        </header>
+        <section
+          role="alert"
+          data-testid="acceso-denegado"
+          className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-6"
+        >
+          <h2 className="font-semibold text-amber-900">
+            No tienes permiso para usar el asistente
+          </h2>
+          <p className="mt-2 text-sm text-amber-900">
+            El asistente está disponible solo para administradores,
+            especialistas y revisores de FF. Si necesitas una consulta
+            tributaria, contacta a tu asesor.
+          </p>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="mx-auto min-h-screen w-full max-w-5xl bg-zinc-50 px-4 pb-48 pt-8 sm:px-6">
+      <header>
+        <div className="flex items-center justify-between gap-3">
+          <Link
+            href={`/empresas/${empresaId}`}
+            className="text-sm font-medium text-zinc-600 hover:text-zinc-950"
+          >
+            ← Volver al panel
+          </Link>
+          <LogoutButton />
+        </div>
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <BrandText className="text-xs uppercase tracking-[0.18em] text-zinc-500" />
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">
+              Asistente tributario · {empresa.razon_social}
+            </h1>
+            <p className="mt-1 text-sm text-zinc-600">
+              RUC {empresa.ruc} · consultas con citas verificables. El
+              asistente solo lee fuentes; no presenta declaraciones ni envía
+              nada al cliente.
+            </p>
+          </div>
+          <span className="inline-flex w-fit rounded-full border border-zinc-200 bg-white px-3 py-1 text-xs font-medium text-zinc-600">
+            Historial de esta sesión
+          </span>
+        </div>
+      </header>
+
+      <FuentesPanel
+        fuentes={fuentes}
+        cargando={fuentesCargando}
+        error={fuentesError}
+      />
+
+      <section
+        data-testid="historial"
+        aria-live="polite"
+        aria-label="Historial de la consulta"
+        className="mt-6 space-y-4"
+      >
+        {mensajes.length === 0 && !enviando ? (
+          <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
+            <h2 className="text-lg font-semibold text-zinc-950">
+              Consulta normativa con fuentes verificables
+            </h2>
+            <p className="mt-2 text-sm text-zinc-600">
+              Pregunta por normativa, informes o RTF. El asistente responde
+              solo con fuentes citables o se abstiene si no hay evidencia
+              suficiente.
+            </p>
+            <p className="mt-4 text-sm font-medium text-zinc-800">
+              Prueba con una de estas preguntas:
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {PREGUNTAS_SUGERIDAS.map((sugerida) => (
+                <button
+                  key={sugerida}
+                  type="button"
+                  disabled={enviando}
+                  onClick={() => void consultar(sugerida)}
+                  className="rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-left text-sm text-zinc-800 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {sugerida}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {mensajes.map((mensaje) => {
+          if (mensaje.rol === "usuario") {
+            return (
+              <div key={mensaje.id} className="flex justify-end">
+                <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-zinc-950 px-4 py-3 text-sm text-white shadow-sm">
+                  <p className="whitespace-pre-wrap">{mensaje.texto}</p>
+                </div>
+              </div>
+            );
+          }
+          if (mensaje.rol === "asistente") {
+            return (
+              <RespuestaCard
+                key={mensaje.id}
+                respuesta={mensaje.respuesta}
+              />
+            );
+          }
+          return (
+            <div
+              key={mensaje.id}
+              role="alert"
+              className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+            >
+              <p className="font-semibold">
+                No se pudo completar la consulta
+              </p>
+              <p className="mt-1">{mensaje.texto}</p>
+            </div>
+          );
+        })}
+
+        {enviando ? (
+          <div
+            data-testid="consultando"
+            className="flex items-center gap-2 rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-600 shadow-sm"
+          >
+            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-500" />
+            Consultando fuentes...
+          </div>
+        ) : null}
+
+        <div ref={finHistorialRef} />
+      </section>
+
+      <footer className="fixed inset-x-0 bottom-0 z-20 border-t border-zinc-200 bg-white/95 backdrop-blur">
+        <form
+          onSubmit={enviar}
+          className="mx-auto w-full max-w-5xl px-4 py-3 sm:px-6"
+        >
+          <div className="flex items-end gap-2">
+            <label htmlFor="pregunta" className="sr-only">
+              Pregunta para el asistente
+            </label>
+            <textarea
+              id="pregunta"
+              data-testid="pregunta"
+              value={pregunta}
+              onChange={(event) => setPregunta(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void consultar(pregunta);
+                }
+              }}
+              rows={2}
+              maxLength={1000}
+              placeholder="Escribe tu consulta tributaria..."
+              className="max-h-32 min-h-12 flex-1 resize-none rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-950 outline-none focus:border-zinc-950 focus:ring-2 focus:ring-zinc-950/10"
+            />
+            <button
+              type="submit"
+              data-testid="enviar"
+              disabled={enviando || !pregunta.trim()}
+              className="h-12 rounded-xl bg-zinc-950 px-5 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {enviando ? "Consultando..." : "Consultar"}
+            </button>
+          </div>
+          <p id="aviso-asistente" className="mt-2 text-xs leading-5 text-zinc-500">
+            El asistente solo lee fuentes. Toda respuesta es un borrador que
+            requiere revisión humana; no presenta declaraciones, no paga y no
+            envía nada al cliente. El historial se borra al recargar la página.
+          </p>
+        </form>
+      </footer>
+    </main>
+  );
+}
+
+export default function AsistentePage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto min-h-screen w-full max-w-5xl bg-zinc-50 px-4 py-8 sm:px-6">
+          <p className="text-zinc-600">Cargando el asistente...</p>
+        </main>
+      }
+    >
+      <AsistentePanel />
+    </Suspense>
+  );
+}

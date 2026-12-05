@@ -89,8 +89,8 @@ class FakeLLMProviderGuion(FakeLLMProvider):
     """LLM falso para verificación manual de la UI.
 
     El guion es un JSON {fragmento_de_pregunta: tipo}. Los tipos disponibles son
-    `redactado`, `conflicto` y `extractivo`. Las respuestas se arman con los
-    fragmentos que el servicio ya recuperó, sin inventar citas.
+    `redactado`, `conflicto`, `extractivo` y `abstencion`. Las respuestas se
+    arman con los fragmentos que el servicio ya recuperó, sin inventar citas.
     """
 
     def __init__(
@@ -131,6 +131,16 @@ class FakeLLMProviderGuion(FakeLLMProvider):
                 ],
                 "conflicto": False,
                 "sin_evidencia": False,
+            }
+        if tipo == "abstencion":
+            return {
+                "respuesta": (
+                    "No encontré evidencia suficiente en las fuentes citables "
+                    "para responder esta consulta."
+                ),
+                "citas": [],
+                "conflicto": False,
+                "sin_evidencia": True,
             }
         if tipo == "conflicto":
             por_postura: dict[str, dict] = {}

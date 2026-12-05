@@ -17,6 +17,7 @@ import {
   fechaHora,
   puedeVerAlertas,
 } from "@/lib/alertas";
+import { puedeUsarAsistente } from "@/lib/asistente";
 import { clearToken, getToken } from "@/lib/auth";
 
 type Empresa = {
@@ -174,6 +175,8 @@ function EmpresaPanel() {
   const [alertasError, setAlertasError] = useState<string | null>(null);
 
   const verAlertas = empresa !== null && puedeVerAlertas(empresa.roles);
+  const verAsistente =
+    empresa !== null && puedeUsarAsistente(empresa.roles);
 
   useEffect(() => {
     let cancelado = false;
@@ -406,7 +409,7 @@ function EmpresaPanel() {
       </section>
 
       <div
-        className={`mt-6 grid gap-3 ${verAlertas ? "sm:grid-cols-2" : ""}`}
+        className={`mt-6 grid gap-3 ${verAlertas ? "sm:grid-cols-3" : ""}`}
       >
         <Link
           href={`/empresas/${empresaId}/cargas`}
@@ -420,6 +423,15 @@ function EmpresaPanel() {
             className="flex items-center justify-center rounded-2xl border border-zinc-300 bg-white px-6 py-4 text-base font-semibold text-zinc-950 transition hover:bg-zinc-100"
           >
             Ver alertas
+          </Link>
+        ) : null}
+        {verAsistente ? (
+          <Link
+            href={`/empresas/${empresaId}/asistente`}
+            data-testid="enlace-asistente"
+            className="flex items-center justify-center rounded-2xl border border-zinc-300 bg-white px-6 py-4 text-base font-semibold text-zinc-950 transition hover:bg-zinc-100"
+          >
+            Asistente
           </Link>
         ) : null}
       </div>
