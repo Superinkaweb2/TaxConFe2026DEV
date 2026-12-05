@@ -19,3 +19,5 @@ muestras/
 *.txt
 !corpus/**/*.txt
 !backend/app/tests/fixtures/**
+# Corpus oficial: PDFs no versionados; el inventario se genera localmente
+corpus/oficial/
