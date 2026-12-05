@@ -1,4 +1,4 @@
-"""API del chat con proveedores falsos: RBAC, RLS, auditoría y 503."""
+"""API del chat con proveedores falsos: RBAC, RLS, auditoría y modo extractivo."""
 
 import asyncio
 from datetime import date
@@ -121,6 +121,7 @@ def test_chat_api_rbac_auditoria_abstencion_y_modelo_caido() -> None:
                 valida = await client.post(url, json=payload, headers=_headers(revisor))
                 assert valida.status_code == 200, valida.text
                 assert valida.json()["abstencion"] is False
+                assert valida.json()["modo"] == "redactado"
                 assert valida.json()["citas"][0]["numero"] == "PRUEBA-NORMA-001"
                 assert llm_ok.call_count == 1
 
@@ -131,7 +132,8 @@ def test_chat_api_rbac_auditoria_abstencion_y_modelo_caido() -> None:
                                 text(
                                     """
                                     SELECT id::text, respuesta, chunk_ids, abstuvo,
-                                        conflicto, modelo, empresa_id::text, usuario_id::text
+                                        conflicto, modelo, modo, motivo_modo,
+                                        empresa_id::text, usuario_id::text
                                     FROM consulta_ia WHERE modelo = 'fake-chat-ok'
                                     """
                                 )
@@ -141,6 +143,8 @@ def test_chat_api_rbac_auditoria_abstencion_y_modelo_caido() -> None:
                         .one()
                     )
                     assert consulta["abstuvo"] is False
+                    assert consulta["modo"] == "redactado"
+                    assert consulta["motivo_modo"] is None
                     assert consulta["empresa_id"] == str(EMPRESA_A)
                     assert len(consulta["chunk_ids"]) > 0
                     assert consulta["respuesta"]["citas"][0]["cita_textual"]
@@ -179,10 +183,11 @@ def test_chat_api_rbac_auditoria_abstencion_y_modelo_caido() -> None:
                     llm_down, FakeEmbeddingProvider()
                 )
                 caido = await client.post(url, json=payload, headers=_headers(revisor))
-                assert caido.status_code == 503, caido.text
-                assert caido.json()["detail"] == (
-                    "El asistente no está disponible en este momento"
-                )
+                assert caido.status_code == 200, caido.text
+                assert caido.json()["modo"] == "extractivo"
+                assert caido.json()["abstencion"] is False
+                assert caido.json()["motivo_modo"] == "MODELO_NO_DISPONIBLE"
+                assert caido.json()["citas"]
 
                 async with owner.connect() as conn:
                     auditadas = (
@@ -190,7 +195,7 @@ def test_chat_api_rbac_auditoria_abstencion_y_modelo_caido() -> None:
                             await conn.execute(
                                 text(
                                     """
-                                    SELECT modelo, abstuvo,
+                                    SELECT modelo, abstuvo, modo, motivo_modo,
                                         respuesta->>'motivo_abstencion' AS motivo
                                     FROM consulta_ia
                                     WHERE modelo IN ('fake-chat-abst', 'fake-chat-down')
@@ -203,27 +208,45 @@ def test_chat_api_rbac_auditoria_abstencion_y_modelo_caido() -> None:
                         .all()
                     )
                     assert len(auditadas) == 2
-                    assert all(fila["abstuvo"] for fila in auditadas)
                     por_modelo = {fila["modelo"]: fila for fila in auditadas}
+                    assert por_modelo["fake-chat-abst"]["abstuvo"] is True
+                    assert por_modelo["fake-chat-abst"]["modo"] == "abstencion"
                     assert por_modelo["fake-chat-abst"]["motivo"] == "EVIDENCIA_BAJA"
+                    assert por_modelo["fake-chat-abst"]["motivo_modo"] == "EVIDENCIA_BAJA"
+                    assert por_modelo["fake-chat-down"]["abstuvo"] is False
+                    assert por_modelo["fake-chat-down"]["modo"] == "extractivo"
                     assert (
-                        por_modelo["fake-chat-down"]["motivo"]
+                        por_modelo["fake-chat-down"]["motivo_modo"]
                         == "MODELO_NO_DISPONIBLE"
                     )
                     bitacoras = (
-                        await conn.execute(
-                            text(
-                                """
-                                SELECT count(*) FROM bitacora
-                                WHERE accion = 'ia_consulta' AND entidad_id IN (
-                                    SELECT id::text FROM consulta_ia
-                                    WHERE modelo IN ('fake-chat-abst', 'fake-chat-down')
+                        (
+                            await conn.execute(
+                                text(
+                                    """
+                                    SELECT despues->>'modo' AS modo,
+                                        despues->>'motivo_modo' AS motivo_modo
+                                    FROM bitacora
+                                    WHERE accion = 'ia_consulta' AND entidad_id IN (
+                                        SELECT id::text FROM consulta_ia
+                                        WHERE modelo IN ('fake-chat-abst', 'fake-chat-down')
+                                    )
+                                    """
                                 )
-                                """
                             )
                         )
-                    ).scalar_one()
-                    assert bitacoras == 2
+                        .mappings()
+                        .all()
+                    )
+                    assert len(bitacoras) == 2
+                    assert {fila["modo"] for fila in bitacoras} == {
+                        "abstencion",
+                        "extractivo",
+                    }
+                    assert {fila["motivo_modo"] for fila in bitacoras} == {
+                        "EVIDENCIA_BAJA",
+                        "MODELO_NO_DISPONIBLE",
+                    }
 
                 fuentes = await client.get("/corpus/fuentes", headers=_headers(revisor))
                 assert fuentes.status_code == 200, fuentes.text

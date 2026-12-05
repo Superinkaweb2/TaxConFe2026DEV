@@ -1,4 +1,4 @@
-"""Servicio RAG: recupera, genera, valida, reintenta una vez o se abstiene."""
+"""Servicio RAG: recupera, genera, valida, reintenta o responde en modo extractivo."""
 
 from dataclasses import dataclass
 from datetime import date
@@ -12,9 +12,18 @@ from app.rag.providers.base import (
     EmbeddingProvider,
     LLMProvider,
     ProveedorNoDisponibleError,
+    ProveedorRespuestaInvalidaError,
+    ProveedorTimeoutError,
 )
 from app.rag.retrieve import Fragmento, NIVEL_ETIQUETAS, recuperar
 from app.rag.validate import validar_respuesta
+
+TEXTO_EXTRACTIVO = (
+    "No pude redactar una respuesta verificada; estos son los fragmentos más "
+    "relevantes encontrados."
+)
+MAX_CITAS_EXTRACTIVAS = 3
+MAX_CARACTERES_CITA_EXTRACTIVA = 600
 
 
 @dataclass(frozen=True)
@@ -29,13 +38,16 @@ def _abstencion(motivo: str) -> dict:
         "EVIDENCIA_BAJA": "La evidencia recuperada no alcanza el umbral mínimo.",
         "VALIDACION_FALLIDA": "No se pudo validar la respuesta y sus citas; se omite por seguridad.",
         "MODELO_NO_DISPONIBLE": "El asistente no está disponible en este momento",
+        "MODELO_TIMEOUT": "El asistente agotó el tiempo de respuesta.",
     }
     return {
-        "respuesta": mensajes[motivo],
+        "respuesta": mensajes.get(motivo, "No se pudo responder la consulta."),
         "citas": [],
         "conflicto": False,
         "abstencion": True,
         "motivo_abstencion": motivo,
+        "modo": "abstencion",
+        "motivo_modo": motivo,
         "fragmentos_usados": [],
     }
 
@@ -53,27 +65,68 @@ def _fragmento_resumen(fragmento: Fragmento) -> dict:
     }
 
 
+def _cita_desde_bd(fragmento: Fragmento, texto: str) -> dict:
+    return {
+        "fragmento_id": fragmento.fragmento_id,
+        "chunk_id": fragmento.id,
+        "fuente_id": str(fragmento.fuente_id),
+        "titulo": fragmento.titulo,
+        "numero": fragmento.numero,
+        "nivel": fragmento.nivel,
+        "nivel_etiqueta": NIVEL_ETIQUETAS[fragmento.nivel],
+        "referencia": fragmento.referencia,
+        "tema": fragmento.tema,
+        "postura": fragmento.postura,
+        "url_oficial": fragmento.url_oficial,
+        "es_prueba": fragmento.es_prueba,
+        "cita_textual": texto,
+    }
+
+
 def _citas_desde_bd(salida: dict, fragmentos: list[Fragmento]) -> list[dict]:
     por_id = {fragmento.fragmento_id: fragmento for fragmento in fragmentos}
-    citas = []
-    for cita in salida["citas"]:
-        fragmento = por_id[cita["fragmento_id"]]
-        citas.append(
-            {
-                "fragmento_id": fragmento.fragmento_id,
-                "chunk_id": fragmento.id,
-                "fuente_id": str(fragmento.fuente_id),
-                "titulo": fragmento.titulo,
-                "numero": fragmento.numero,
-                "nivel": fragmento.nivel,
-                "nivel_etiqueta": NIVEL_ETIQUETAS[fragmento.nivel],
-                "referencia": fragmento.referencia,
-                "url_oficial": fragmento.url_oficial,
-                "es_prueba": fragmento.es_prueba,
-                "cita_textual": cita["cita_textual"],
-            }
-        )
-    return citas
+    return [
+        _cita_desde_bd(por_id[cita["fragmento_id"]], cita["cita_textual"])
+        for cita in salida["citas"]
+    ]
+
+
+def _extractivo(
+    fragmentos: list[Fragmento], motivo: str, conflicto: bool
+) -> dict:
+    """Arma la respuesta con texto literal de la BD; nunca usa texto del modelo."""
+    mejores = sorted(fragmentos, key=lambda item: (-item.score, item.id))[
+        :MAX_CITAS_EXTRACTIVAS
+    ]
+    citas = [
+        _cita_desde_bd(fragmento, fragmento.texto[:MAX_CARACTERES_CITA_EXTRACTIVA])
+        for fragmento in mejores
+    ]
+    return {
+        "respuesta": TEXTO_EXTRACTIVO,
+        "citas": citas,
+        "conflicto": conflicto,
+        "abstencion": False,
+        "motivo_abstencion": None,
+        "modo": "extractivo",
+        "motivo_modo": motivo,
+        "fragmentos_usados": [
+            _fragmento_resumen(fragmento) for fragmento in fragmentos
+        ],
+    }
+
+
+async def _generar_con_reintento_timeout(
+    llm: LLMProvider, system: str, user: str
+) -> dict:
+    """Un reintento exclusivo para tiempo agotado; otros errores suben de inmediato."""
+    for intento in range(2):
+        try:
+            return await llm.generate(system, user, RESPUESTA_SCHEMA)
+        except ProveedorTimeoutError:
+            if intento == 1:
+                raise
+    raise AssertionError("El bucle de reintento de timeout no devolvió ni lanzó.")
 
 
 async def responder(
@@ -106,14 +159,24 @@ async def responder(
 
     fragmentos = recuperacion.fragmentos
     motivo_error = None
-    for _intento in range(2):
+    for _intento_validacion in range(2):
         system, user = construir_prompt(
             pregunta, fragmentos, recuperacion.conflicto, motivo_error
         )
         try:
-            salida = await proveedores.llm.generate(system, user, RESPUESTA_SCHEMA)
+            salida = await _generar_con_reintento_timeout(
+                proveedores.llm, system, user
+            )
+        except ProveedorTimeoutError:
+            return _extractivo(fragmentos, "MODELO_TIMEOUT", recuperacion.conflicto)
         except ProveedorNoDisponibleError:
-            return _abstencion("MODELO_NO_DISPONIBLE")
+            return _extractivo(
+                fragmentos, "MODELO_NO_DISPONIBLE", recuperacion.conflicto
+            )
+        except ProveedorRespuestaInvalidaError as exc:
+            motivo_error = str(exc)
+            continue
+
         errores = validar_respuesta(salida, fragmentos, recuperacion.conflicto)
         if errores:
             motivo_error = " ".join(errores)
@@ -134,10 +197,12 @@ async def responder(
             "conflicto": conflicto,
             "abstencion": False,
             "motivo_abstencion": None,
+            "modo": "redactado",
+            "motivo_modo": None,
             "fragmentos_usados": [
                 _fragmento_resumen(fragmento) for fragmento in fragmentos
             ],
         }
 
     # Nunca se devuelve el último texto inválido ni sus supuestas citas.
-    return _abstencion("VALIDACION_FALLIDA")
+    return _extractivo(fragmentos, "VALIDACION_FALLIDA", recuperacion.conflicto)

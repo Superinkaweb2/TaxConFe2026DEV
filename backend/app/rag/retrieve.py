@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import settings
-from app.rag.providers.base import EmbeddingProvider
+from app.rag.providers.base import EmbeddingProvider, ProveedorError
 
 NIVEL_ETIQUETAS = {
     1: "Norma vigente",
@@ -61,6 +61,12 @@ def _campos() -> str:
     """
 
 
+def _filtro_prueba() -> str:
+    if settings.rag_incluir_prueba:
+        return ""
+    return " AND f.es_prueba = false"
+
+
 def _fragmento(
     row: dict[str, Any],
     similitud: float | None,
@@ -103,6 +109,7 @@ async def _busqueda_vectorial(
                         FROM fuente_chunk c
                         JOIN fuente_normativa f ON f.id = c.fuente_id
                         WHERE c.embedding IS NOT NULL AND c.embedding_model = :modelo
+                        {_filtro_prueba()}
                         ORDER BY c.embedding <=> CAST(:embedding AS vector), c.id
                         LIMIT 30
                         """
@@ -139,6 +146,7 @@ async def _busqueda_lexica(
                         JOIN fuente_normativa f ON f.id = c.fuente_id
                         CROSS JOIN consulta
                         WHERE c.tsv @@ consulta.q
+                        {_filtro_prueba()}
                         ORDER BY rank DESC, c.id
                         LIMIT 30
                         """
@@ -180,13 +188,23 @@ async def recuperar(
     embedding_provider: EmbeddingProvider,
     min_similarity: float | None = None,
 ) -> Recuperacion:
-    """Ejecuta ambas búsquedas en conexiones RAG independientes y en paralelo."""
-    embeddings = await embedding_provider.embed([pregunta])
-    vector = "[" + ",".join(format(valor, ".10g") for valor in embeddings[0]) + "]"
-    vectoriales, lexicos = await asyncio.gather(
-        _busqueda_vectorial(engine, vector, embedding_provider.model),
-        _busqueda_lexica(engine, pregunta),
-    )
+    """Ejecuta ambas búsquedas; si el proveedor de embeddings falla, usa solo léxica."""
+    try:
+        embeddings = await embedding_provider.embed([pregunta])
+        vector = "[" + ",".join(format(valor, ".10g") for valor in embeddings[0]) + "]"
+    except ProveedorError:
+        # Con Ollama caído todavía se puede recuperar por texto y responder en
+        # modo extractivo con fragmentos literales de la base de datos.
+        vector = None
+
+    if vector is None:
+        vectoriales = []
+        lexicos = await _busqueda_lexica(engine, pregunta)
+    else:
+        vectoriales, lexicos = await asyncio.gather(
+            _busqueda_vectorial(engine, vector, embedding_provider.model),
+            _busqueda_lexica(engine, pregunta),
+        )
 
     por_id: dict[int, Fragmento] = {}
     scores: dict[int, float] = {}

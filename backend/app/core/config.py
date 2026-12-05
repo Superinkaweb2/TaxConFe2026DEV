@@ -58,8 +58,14 @@ class Settings(BaseSettings):
     embed_provider: str = "ollama"
     embed_model: str = ""
     ollama_url: str = "http://localhost:11434"
-    ollama_timeout_seconds: float = 30.0
+    ollama_timeout_seconds: float = 120.0
+    ollama_keep_alive: str = "2m"
     rag_min_similarity: float = 0.55
+    rag_incluir_prueba: bool = True
+
+    # Solo para verificación manual de la UI con LLM_PROVIDER=fake.
+    fake_llm_guion_file: str = ""
+    fake_llm_delay_seconds: float = 0.0
 
 
 @lru_cache

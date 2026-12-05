@@ -24,7 +24,6 @@ from app.rag.service import ProveedoresRAG, responder
 
 router = APIRouter(tags=["rag"])
 ROLES_CHAT = (ROL_ADMIN, ROL_ESPECIALISTA, ROL_REVISOR)
-MENSAJE_MODELO_NO_DISPONIBLE = "El asistente no está disponible en este momento"
 
 
 class ChatRequest(BaseModel):
@@ -104,11 +103,11 @@ async def _auditar_consulta(
                     """
                     INSERT INTO consulta_ia (
                         id, empresa_id, usuario_id, pregunta, respuesta,
-                        chunk_ids, abstuvo, conflicto, modelo
+                        chunk_ids, abstuvo, conflicto, modelo, modo, motivo_modo
                     ) VALUES (
                         :id, :empresa_id, :usuario_id, :pregunta,
                         CAST(:respuesta AS jsonb), :chunk_ids,
-                        :abstuvo, :conflicto, :modelo
+                        :abstuvo, :conflicto, :modelo, :modo, :motivo_modo
                     )
                     """
                 ),
@@ -122,6 +121,8 @@ async def _auditar_consulta(
                     "abstuvo": resultado["abstencion"],
                     "conflicto": resultado["conflicto"],
                     "modelo": modelo,
+                    "modo": resultado["modo"],
+                    "motivo_modo": resultado["motivo_modo"],
                 },
             )
             await session.execute(
@@ -145,6 +146,8 @@ async def _auditar_consulta(
                             "consulta_ia_id": str(consulta_id),
                             "abstencion": resultado["abstencion"],
                             "motivo_abstencion": resultado["motivo_abstencion"],
+                            "modo": resultado["modo"],
+                            "motivo_modo": resultado["motivo_modo"],
                             "conflicto": resultado["conflicto"],
                             "chunk_ids": chunk_ids,
                         }
@@ -177,11 +180,6 @@ async def consultar_chat(
         resultado,
         proveedores.llm.model,
     )
-    if resultado["motivo_abstencion"] == "MODELO_NO_DISPONIBLE":
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=MENSAJE_MODELO_NO_DISPONIBLE,
-        )
     return resultado
 
 

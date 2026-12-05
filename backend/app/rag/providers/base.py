@@ -4,8 +4,28 @@ from typing import Protocol
 EMBEDDING_DIMENSIONES = 768
 
 
-class ProveedorNoDisponibleError(RuntimeError):
-    """El proveedor configurado no respondió o devolvió una respuesta inutilizable."""
+class ProveedorError(RuntimeError):
+    """Error controlado de un proveedor externo."""
+
+    tipo_error = "error_proveedor"
+
+
+class ProveedorNoDisponibleError(ProveedorError):
+    """No se pudo conectar o el servidor respondió con un error."""
+
+    tipo_error = "no_disponible"
+
+
+class ProveedorTimeoutError(ProveedorError):
+    """El proveedor agotó el tiempo configurado para responder."""
+
+    tipo_error = "timeout"
+
+
+class ProveedorRespuestaInvalidaError(ProveedorError):
+    """El proveedor respondió, pero no con el JSON utilizable esperado."""
+
+    tipo_error = "respuesta_invalida"
 
 
 class LLMProvider(Protocol):
@@ -28,12 +48,12 @@ def validar_embeddings(
     embeddings: list[list[float]], cantidad_esperada: int
 ) -> list[list[float]]:
     if len(embeddings) != cantidad_esperada:
-        raise ProveedorNoDisponibleError(
+        raise ProveedorRespuestaInvalidaError(
             "El proveedor de embeddings devolvió una cantidad distinta de vectores."
         )
     for vector in embeddings:
         if len(vector) != EMBEDDING_DIMENSIONES:
-            raise ProveedorNoDisponibleError(
+            raise ProveedorRespuestaInvalidaError(
                 "El proveedor de embeddings debe devolver vectores de 768 dimensiones."
             )
     return embeddings

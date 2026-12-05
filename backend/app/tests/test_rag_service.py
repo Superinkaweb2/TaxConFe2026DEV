@@ -1,10 +1,18 @@
 import asyncio
 from datetime import date
 
+from app.core.config import settings
+from app.rag.providers.base import (
+    ProveedorNoDisponibleError,
+    ProveedorTimeoutError,
+)
 from app.rag.providers.fake import FakeEmbeddingProvider, FakeLLMProvider
-from app.rag.providers.base import ProveedorNoDisponibleError
 from app.rag.retrieve import Fragmento, recuperar
-from app.rag.service import ProveedoresRAG, responder
+from app.rag.service import (
+    TEXTO_EXTRACTIVO,
+    ProveedoresRAG,
+    responder,
+)
 from app.tests.rag_fixtures import asegurar_corpus_prueba, engine_rag
 
 PREGUNTA_FICHA = "¿Cómo se acredita la exhibición imaginaria con una ficha verde de prueba?"
@@ -55,7 +63,11 @@ def test_respuesta_valida_con_cita_armada_desde_bd() -> None:
                 engine,
             )
             assert resultado["abstencion"] is False
+            assert resultado["modo"] == "redactado"
+            assert resultado["motivo_modo"] is None
             assert resultado["citas"][0]["titulo"].startswith("[PRUEBA]")
+            assert resultado["citas"][0]["tema"] == "impuesto-verde"
+            assert resultado["citas"][0]["postura"] == "regla-general"
             assert resultado["citas"][0]["nivel"] == 1
             assert resultado["citas"][0]["nivel_etiqueta"] == "Norma vigente"
             assert resultado["citas"][0]["url_oficial"].startswith(
@@ -95,7 +107,7 @@ def test_fragmento_inexistente_se_rechaza_y_reintenta() -> None:
     asyncio.run(run())
 
 
-def test_articulo_inventado_persistente_termina_en_abstencion() -> None:
+def test_articulo_inventado_persistente_termina_en_extractivo() -> None:
     async def run() -> None:
         await asegurar_corpus_prueba()
         engine = engine_rag()
@@ -112,9 +124,14 @@ def test_articulo_inventado_persistente_termina_en_abstencion() -> None:
                 ProveedoresRAG(llm, FakeEmbeddingProvider()),
                 engine,
             )
-            assert resultado["abstencion"] is True
-            assert resultado["motivo_abstencion"] == "VALIDACION_FALLIDA"
-            assert resultado["citas"] == []
+            assert resultado["abstencion"] is False
+            assert resultado["modo"] == "extractivo"
+            assert resultado["motivo_modo"] == "VALIDACION_FALLIDA"
+            assert resultado["respuesta"] == TEXTO_EXTRACTIVO
+            assert resultado["citas"]
+            assert all(
+                len(cita["cita_textual"]) <= 600 for cita in resultado["citas"]
+            )
             assert "999" not in resultado["respuesta"]
             assert llm.call_count == 2
         finally:
@@ -165,7 +182,9 @@ def test_evidencia_baja_se_abstiene_sin_llamar_al_llm() -> None:
                 engine,
             )
             assert resultado["abstencion"] is True
+            assert resultado["modo"] == "abstencion"
             assert resultado["motivo_abstencion"] == "EVIDENCIA_BAJA"
+            assert resultado["motivo_modo"] == "EVIDENCIA_BAJA"
             assert llm.call_count == 0
         finally:
             await engine.dispose()
@@ -204,6 +223,7 @@ def test_conflicto_muestra_ambas_posturas_y_niveles_sin_nivel_cinco() -> None:
                 engine,
             )
             assert resultado["abstencion"] is False
+            assert resultado["modo"] == "redactado"
             assert resultado["conflicto"] is True
             assert {cita["nivel"] for cita in resultado["citas"]} == {3, 4}
             assert "Nivel 3" in resultado["respuesta"]
@@ -260,7 +280,7 @@ def test_fragmentos_se_presentan_por_nivel_y_score() -> None:
     asyncio.run(run())
 
 
-def test_modelo_no_disponible_es_abstencion_controlada() -> None:
+def test_modelo_no_disponible_responde_extractivo_con_evidencia() -> None:
     async def run() -> None:
         await asegurar_corpus_prueba()
         engine = engine_rag()
@@ -272,8 +292,112 @@ def test_modelo_no_disponible_es_abstencion_controlada() -> None:
                 ProveedoresRAG(llm, FakeEmbeddingProvider()),
                 engine,
             )
-            assert resultado["abstencion"] is True
-            assert resultado["motivo_abstencion"] == "MODELO_NO_DISPONIBLE"
+            assert resultado["abstencion"] is False
+            assert resultado["modo"] == "extractivo"
+            assert resultado["motivo_modo"] == "MODELO_NO_DISPONIBLE"
+            assert resultado["respuesta"] == TEXTO_EXTRACTIVO
+            assert 1 <= len(resultado["citas"]) <= 3
+            assert all(
+                len(cita["cita_textual"]) <= 600 for cita in resultado["citas"]
+            )
+            assert all(cita["titulo"].startswith("[PRUEBA]") for cita in resultado["citas"])
+            assert llm.call_count == 1
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_timeout_reintenta_una_vez_y_responde_extractivo() -> None:
+    async def run() -> None:
+        await asegurar_corpus_prueba()
+        engine = engine_rag()
+        try:
+            llm = FakeLLMProvider(
+                [
+                    ProveedorTimeoutError("primer timeout"),
+                    ProveedorTimeoutError("segundo timeout"),
+                ]
+            )
+            resultado = await responder(
+                PREGUNTA_FICHA,
+                FECHA,
+                ProveedoresRAG(llm, FakeEmbeddingProvider()),
+                engine,
+            )
+            assert resultado["abstencion"] is False
+            assert resultado["modo"] == "extractivo"
+            assert resultado["motivo_modo"] == "MODELO_TIMEOUT"
+            assert resultado["respuesta"] == TEXTO_EXTRACTIVO
+            assert llm.call_count == 2
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_timeout_una_vez_y_luego_redacta() -> None:
+    async def run() -> None:
+        await asegurar_corpus_prueba()
+        engine = engine_rag()
+        try:
+            fragmento = await _fragmento_ficha(engine)
+            llm = FakeLLMProvider(
+                [ProveedorTimeoutError("timeout transitorio"), _salida(fragmento)]
+            )
+            resultado = await responder(
+                PREGUNTA_FICHA,
+                FECHA,
+                ProveedoresRAG(llm, FakeEmbeddingProvider()),
+                engine,
+            )
+            assert resultado["abstencion"] is False
+            assert resultado["modo"] == "redactado"
+            assert llm.call_count == 2
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_embeddings_caidos_usan_lexica_y_extractivo() -> None:
+    class EmbeddingsCaidos:
+        model = "fake-embeddings-768"
+
+        async def embed(self, textos: list[str]) -> list[list[float]]:
+            raise ProveedorNoDisponibleError("Ollama caído para embeddings")
+
+    async def run() -> None:
+        await asegurar_corpus_prueba()
+        engine = engine_rag()
+        try:
+            llm = FakeLLMProvider([ProveedorNoDisponibleError("sin servicio")])
+            resultado = await responder(
+                PREGUNTA_FICHA,
+                FECHA,
+                ProveedoresRAG(llm, EmbeddingsCaidos()),
+                engine,
+            )
+            assert resultado["modo"] == "extractivo"
+            assert resultado["motivo_modo"] == "MODELO_NO_DISPONIBLE"
+            assert resultado["citas"]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_rag_incluir_prueba_false_excluye_fuentes_de_prueba(monkeypatch) -> None:
+    async def run() -> None:
+        await asegurar_corpus_prueba()
+        engine = engine_rag()
+        try:
+            monkeypatch.setattr(settings, "rag_incluir_prueba", False)
+            recuperacion = await recuperar(
+                engine, PREGUNTA_FICHA, FECHA, FakeEmbeddingProvider()
+            )
+            assert recuperacion.motivo_abstencion == "SIN_FRAGMENTOS"
+            assert recuperacion.fragmentos == []
         finally:
             await engine.dispose()
 
