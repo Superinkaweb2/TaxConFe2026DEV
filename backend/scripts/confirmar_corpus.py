@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Script interactivo para confirmar metadatos del corpus oficial.
+
+Para cada .meta.yaml con verificado: false, muestra los datos y permite
+completar/editar los campos. Solo con confirmación 's' pone verificado: true.
+"""
+
+import argparse
+import re
+import sys
+from datetime import date
+from pathlib import Path
+
+import yaml
+
+NIVEL_ETIQUETAS = {
+    1: "Norma vigente",
+    2: "Informe u oficio SUNAT",
+    3: "RTF de observancia obligatoria",
+    4: "Otra RTF o casación",
+    5: "Boletín u opinión no citable",
+}
+
+TIPOS_FUENTE = {
+    "norma",
+    "informe_sunat",
+    "oficio",
+    "rtf_observancia",
+    "rtf",
+    "casacion",
+    "boletin",
+}
+
+VALOR_COMPLETAR = "COMPLETAR"
+VALOR_PENDIENTE = "PENDIENTE"
+
+CAMPOS_FECHA = {"fecha_publicacion", "vigente_desde", "vigente_hasta"}
+
+
+def validar_fecha(valor: str) -> bool:
+    """Valida formato AAAA-MM-DD."""
+    try:
+        date.fromisoformat(valor)
+        return True
+    except ValueError:
+        return False
+
+
+def validar_url(valor: str) -> bool:
+    """Valida URL http(s) o PENDIENTE."""
+    if valor.strip().upper() == VALOR_PENDIENTE:
+        return True
+    return valor.startswith("http://") or valor.startswith("https://")
+
+
+def leer_entrada(prompt: str, default: str = "") -> str:
+    """Lee entrada del usuario con valor por defecto."""
+    if default:
+        prompt = f"{prompt} [{default}]: "
+    else:
+        prompt = f"{prompt}: "
+    try:
+        entrada = input(prompt).strip()
+        return entrada if entrada else default
+    except (EOFError, KeyboardInterrupt):
+        print("\nInterrumpido por el usuario.")
+        sys.exit(1)
+
+
+def leer_entrada_opcional(prompt: str, default: str = "", validator=None, allow_empty: bool = False) -> str:
+    """Lee entrada opcional con validación. Retorna cadena vacía si se presiona Enter."""
+    while True:
+        entrada = leer_entrada(prompt, default)
+        if not entrada:
+            if allow_empty:
+                return ""
+            # Si no se permite vacío, seguimos pidiendo
+            continue
+        if validator is None or validator(entrada):
+            return entrada
+        print("  Valor inválido. Intente de nuevo.")
+
+
+def confirmar_si_no(prompt: str) -> bool:
+    """Pide confirmación s/n."""
+    while True:
+        entrada = input(f"{prompt} (s/n): ").strip().lower()
+        if entrada in ("s", "si", "sí"):
+            return True
+        if entrada in ("n", "no"):
+            return False
+        print("  Responda 's' o 'n'.")
+
+
+def mostrar_metadatos(meta: dict, archivo: Path) -> None:
+    """Muestra los metadatos formateados."""
+    print(f"\n{'='*60}")
+    print(f"Archivo: {archivo.name}")
+    print(f"{'='*60}")
+    print(f"Título:       {meta.get('titulo', '')}")
+    print(f"Número:       {meta.get('numero', '')}")
+    nivel = meta.get('nivel', '')
+    etiqueta = NIVEL_ETIQUETAS.get(nivel, 'Desconocido')
+    print(f"Nivel:        {nivel} — {etiqueta}")
+    print(f"Tipo:         {meta.get('tipo', '')}")
+    print(f"Fecha publ.:  {meta.get('fecha_publicacion', '')}")
+    print(f"Vigente desde: {meta.get('vigente_desde', '')}")
+    print(f"URL oficial:  {meta.get('url_oficial', '')}")
+
+
+def main(ruta_base: Path) -> int:
+    archivos = sorted(
+        f
+        for f in ruta_base.rglob("*.meta.yaml")
+        if "no_usar" not in f.parts
+    )
+
+    if not archivos:
+        print("No se encontraron archivos .meta.yaml para revisar.")
+        return 0
+
+    print(f"Se revisarán {len(archivos)} archivo(s) en {ruta_base}")
+
+    for archivo_meta in archivos:
+        # Leer el YAML preservando orden y comentarios no es trivial con yaml,
+        # así que leemos como texto y parseamos.
+        texto = archivo_meta.read_text(encoding="utf-8")
+        meta = yaml.safe_load(texto)
+
+        if meta.get("verificado") is True:
+            print(f"\n>>  Saltando {archivo_meta.name} (ya verificado)")
+            continue
+
+        # Buscar el archivo de documento asociado
+        doc_stem = archivo_meta.stem.replace(".meta", "")
+        doc_candidates = list(archivo_meta.parent.glob(f"{doc_stem}.*"))
+        doc_archivo = None
+        for ext in [".pdf", ".txt", ".md"]:
+            cand = archivo_meta.parent / f"{doc_stem}{ext}"
+            if cand.exists():
+                doc_archivo = cand
+                break
+
+        mostrar_metadatos(meta, doc_archivo or archivo_meta)
+
+        # Para cada campo en COMPLETAR, pedir valor
+        for campo, valor in meta.items():
+            if isinstance(valor, str) and VALOR_COMPLETAR in valor:
+                while True:
+                    if campo in CAMPOS_FECHA:
+                        entrada = leer_entrada_opcional(
+                            f"  {campo} (AAAA-MM-DD)",
+                            default="",
+                            validator=validar_fecha,
+                        )
+                    elif campo == "url_oficial":
+                        entrada = leer_entrada_opcional(
+                            f"  {campo} (URL o Enter para PENDIENTE)",
+                            default="",
+                            validator=validar_url,
+                            allow_empty=True,
+                        )
+                    else:
+                        entrada = leer_entrada(f"  {campo}", default="")
+
+                    if campo == "url_oficial" and entrada == "":
+                        meta[campo] = VALOR_PENDIENTE
+                        break
+                    if entrada:
+                        meta[campo] = entrada
+                        break
+
+        # Permitir cambiar nivel
+        print(f"\n  Nivel actual: {meta.get('nivel')} — {NIVEL_ETIQUETAS.get(meta.get('nivel'), '')}")
+        while True:
+            entrada = leer_entrada("  Nuevo nivel (1-5, Enter para mantener)", default="")
+            if not entrada:
+                break
+            try:
+                nuevo_nivel = int(entrada)
+                if 1 <= nuevo_nivel <= 5:
+                    meta["nivel"] = nuevo_nivel
+                    break
+                print("  El nivel debe estar entre 1 y 5.")
+            except ValueError:
+                print("  Ingrese un número entero.")
+
+        # Permitir cambiar tipo
+        print(f"  Tipo actual: {meta.get('tipo')}")
+        print(f"  Tipos válidos: {', '.join(sorted(TIPOS_FUENTE))}")
+        while True:
+            entrada = leer_entrada("  Nuevo tipo (Enter para mantener)", default="")
+            if not entrada:
+                break
+            if entrada in TIPOS_FUENTE:
+                meta["tipo"] = entrada
+                break
+            print("  Tipo no válido.")
+
+        # Pregunta final de confirmación
+        print()
+        if confirmar_si_no("¿Los datos coinciden con el PDF?"):
+            meta["verificado"] = True
+            # Guardar YAML
+            # Usamos yaml.dump para escribir; perdemos comentarios pero es funcional
+            archivo_meta.write_text(
+                yaml.dump(meta, allow_unicode=True, sort_keys=False),
+                encoding="utf-8",
+            )
+            print(f"  [OK] Marcado como verificado: {archivo_meta.name}")
+        else:
+            print(f"  [NO] Sin cambios: {archivo_meta.name}")
+
+    print("\nProceso completado.")
+    return 0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description="Confirma metadatos del corpus oficial interactivo."
+    )
+    parser.add_argument(
+        "--ruta",
+        type=Path,
+        default=Path("corpus/oficial"),
+        help="Carpeta raíz del corpus oficial (por defecto: corpus/oficial)",
+    )
+    args = parser.parse_args()
+
+    try:
+        sys.exit(main(args.ruta.resolve()))
+    except KeyboardInterrupt:
+        print("\nInterrumpido.")
+        sys.exit(1)

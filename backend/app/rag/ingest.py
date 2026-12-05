@@ -38,6 +38,9 @@ CAMPOS_OBLIGATORIOS = (
     "es_prueba",
     "verificado",
 )
+
+VALOR_PENDIENTE = "PENDIENTE"
+VALOR_COMPLETAR = "COMPLETAR"
 ARTICULO_RE = re.compile(r"^\s*(?:Artículo|Articulo|Art\.?)\s+(\d+[A-Za-z]?)\b", re.I)
 ESTRUCTURA_RE = re.compile(
     r"^\s*(?:#{1,6}\s+.+|Considerando\b.*|Conclusiones\b.*|\d+(?:\.\d+)*[.)]\s+.+)",
@@ -102,6 +105,17 @@ def _fecha(valor: Any, campo: str) -> date:
     raise MetadataInvalida(f"{campo} debe ser una fecha.")
 
 
+def _contiene_completar(valor: Any) -> bool:
+    """Verifica si un valor (o sus sub-valores) contiene COMPLETAR."""
+    if isinstance(valor, str):
+        return VALOR_COMPLETAR in valor
+    if isinstance(valor, dict):
+        return any(_contiene_completar(v) for v in valor.values())
+    if isinstance(valor, (list, tuple)):
+        return any(_contiene_completar(v) for v in valor)
+    return False
+
+
 def cargar_metadata(archivo: Path) -> dict[str, Any]:
     ruta = ruta_metadata(archivo)
     if not ruta.exists():
@@ -112,6 +126,13 @@ def cargar_metadata(archivo: Path) -> dict[str, Any]:
         raise MetadataInvalida(f"No se pudo leer {ruta.name}: {exc}") from exc
     if not isinstance(cruda, dict):
         raise MetadataInvalida("El archivo .meta.yaml debe contener un objeto YAML.")
+
+    # Rechazar cualquier campo con COMPLETAR
+    for campo, valor in cruda.items():
+        if _contiene_completar(valor):
+            raise MetadataInvalida(
+                f"El campo '{campo}' contiene '{VALOR_COMPLETAR}'; complete el valor antes de ingestar."
+            )
 
     faltantes = [campo for campo in CAMPOS_OBLIGATORIOS if cruda.get(campo) in (None, "")]
     if faltantes:
@@ -131,7 +152,12 @@ def cargar_metadata(archivo: Path) -> dict[str, Any]:
     for campo in ("titulo", "numero", "emisor", "url_oficial"):
         if not isinstance(cruda[campo], str) or not cruda[campo].strip():
             raise MetadataInvalida(f"{campo} debe ser texto no vacío.")
-        metadata[campo] = cruda[campo].strip()
+        valor = cruda[campo].strip()
+        # PENDIENTE en url_oficial se guarda como NULL
+        if campo == "url_oficial" and valor.upper() == VALOR_PENDIENTE:
+            metadata[campo] = None
+        else:
+            metadata[campo] = valor
     for campo in ("sigla", "tema", "postura"):
         valor = cruda.get(campo)
         if valor is not None and not isinstance(valor, str):
@@ -276,6 +302,7 @@ async def ingestar_corpus(
         if archivo.is_file()
         and archivo.suffix.lower() in {".txt", ".md", ".pdf"}
         and archivo.name != "LEEME.md"
+        and "no_usar" not in archivo.parts
     )
     for archivo in archivos:
         try:
