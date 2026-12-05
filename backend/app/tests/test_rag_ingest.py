@@ -45,9 +45,9 @@ verificado: {verificado}
 
 def test_chunking_por_articulo_con_sigla() -> None:
     texto = (
-        "Artículo 1. Objeto\nContenido primero.\n\n"
-        "Art. 2. Alcance\nContenido segundo.\n"
-        "Artículo 3. Cierre\nContenido tercero."
+        "Artículo 1.- Objeto\nContenido primero.\n\n"
+        "Art. 2.- Alcance\nContenido segundo.\n"
+        "Artículo 3.- Cierre\nContenido tercero."
     )
     chunks = chunks_por_articulos(texto, "IVE")
 
@@ -56,7 +56,7 @@ def test_chunking_por_articulo_con_sigla() -> None:
         "IVE Art. 2",
         "IVE Art. 3",
     ]
-    assert chunks[1].texto.startswith("Art. 2. Alcance")
+    assert chunks[1].texto.startswith("Art. 2.- Alcance")
     assert "Contenido tercero" in chunks[2].texto
 
 

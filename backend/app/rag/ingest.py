@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import date
@@ -41,7 +42,11 @@ CAMPOS_OBLIGATORIOS = (
 
 VALOR_PENDIENTE = "PENDIENTE"
 VALOR_COMPLETAR = "COMPLETAR"
-ARTICULO_RE = re.compile(r"^\s*(?:Artículo|Articulo|Art\.?)\s+(\d+[A-Za-z]?)\b", re.I)
+# Encabezado de artículo: "Artículo N.-", "Art. N.-", "Articulo N.-" al inicio de línea,
+# seguido obligatoriamente de ".-" (punto-guion) que marca el título del artículo.
+# Admite sufijos como "-A", "°" al número. Puede precederse de nota al pie "(55) ".
+# No coincide con "artículo 10 del Reglamento" ni "Para efecto del artículo 19".
+ARTICULO_RE = re.compile(r"^\s*(?:\(\d+\)\s*)?(?:Artículo|Articulo|Art\.?)\s+(\d+(?:[-\u00b0][A-Za-z]|[A-Za-z]?)?)\.\-", re.I)
 ESTRUCTURA_RE = re.compile(
     r"^\s*(?:#{1,6}\s+.+|Considerando\b.*|Conclusiones\b.*|\d+(?:\.\d+)*[.)]\s+.+)",
     re.I,
@@ -264,6 +269,11 @@ def chunks_por_articulos(texto: str, sigla: str | None = None) -> list[Chunk]:
         # Si el artículo es muy largo, dividirlo en ventanas con solapamiento
         if len(contenido) > MAX_FRAGMENTO:
             ventanas = _ventanas(contenido)
+            if len(ventanas) > 15:
+                logging.warning(
+                    "Artículo %s genera %d partes (>15); revisar chunking.",
+                    referencia_base, len(ventanas)
+                )
             for i, ventana in enumerate(ventanas):
                 ref = f"{referencia_base} (parte {i+1})" if len(ventanas) > 1 else referencia_base
                 chunks.append(Chunk(ref, ventana))
@@ -343,17 +353,98 @@ async def ingestar_corpus(
                     )
                 ).scalar_one_or_none()
                 if existente is not None:
-                    omitidos = int(
-                        (
-                            await conn.execute(
-                                text(
-                                    "SELECT count(*) FROM fuente_chunk WHERE fuente_id = :fuente_id"
-                                ),
-                                {"fuente_id": existente},
-                            )
-                        ).scalar_one()
+                    # Comparar metadatos existentes con los nuevos
+                    row = (
+                        await conn.execute(
+                            text(
+                                """
+                                SELECT nivel, tipo, titulo, numero, emisor, sigla,
+                                       fecha_publicacion, vigente_desde, vigente_hasta,
+                                       url_oficial, tema, postura, es_prueba
+                                FROM fuente_normativa WHERE id = :id
+                                """
+                            ),
+                            {"id": existente},
+                        )
+                    ).mappings().one()
+
+                    metadatos_campos = (
+                        "nivel",
+                        "tipo",
+                        "titulo",
+                        "numero",
+                        "emisor",
+                        "sigla",
+                        "fecha_publicacion",
+                        "vigente_desde",
+                        "vigente_hasta",
+                        "url_oficial",
+                        "tema",
+                        "postura",
+                        "es_prueba",
                     )
-                    reporte.omitir(archivo, "Ya estaba ingestada (sha256).", omitidos)
+
+                    actualizar = False
+                    for campo in metadatos_campos:
+                        valor_nuevo = metadata.get(campo)
+                        valor_bd = row[campo]
+                        # Normalizar para comparación
+                        if isinstance(valor_nuevo, date):
+                            valor_nuevo = valor_nuevo.isoformat()
+                        if isinstance(valor_bd, date):
+                            valor_bd = valor_bd.isoformat()
+                        if valor_nuevo != valor_bd:
+                            actualizar = True
+                            break
+
+                    if actualizar:
+                        # Actualizar fuente_normativa
+                        await conn.execute(
+                            text(
+                                """
+                                UPDATE fuente_normativa SET
+                                    nivel = :nivel, tipo = :tipo, titulo = :titulo,
+                                    numero = :numero, emisor = :emisor, sigla = :sigla,
+                                    fecha_publicacion = :fecha_publicacion,
+                                    vigente_desde = :vigente_desde,
+                                    vigente_hasta = :vigente_hasta,
+                                    url_oficial = :url_oficial,
+                                    tema = :tema, postura = :postura,
+                                    es_prueba = :es_prueba,
+                                    metadata = CAST(:metadata AS jsonb)
+                                WHERE id = :id
+                                """
+                            ),
+                            {
+                                **{campo: metadata.get(campo) for campo in metadatos_campos},
+                                "metadata": _metadata_json(metadata),
+                                "id": existente,
+                            },
+                        )
+                        # Actualizar nivel denormalizado en fuente_chunk
+                        await conn.execute(
+                            text("UPDATE fuente_chunk SET nivel = :nivel WHERE fuente_id = :fuente_id"),
+                            {"nivel": metadata["nivel"], "fuente_id": existente},
+                        )
+                        reporte.detalles.append(
+                            {
+                                "archivo": str(archivo),
+                                "estado": "metadatos_actualizados",
+                                "motivo": "Campos cambiados en .meta.yaml.",
+                            }
+                        )
+                    else:
+                        omitidos = int(
+                            (
+                                await conn.execute(
+                                    text(
+                                        "SELECT count(*) FROM fuente_chunk WHERE fuente_id = :fuente_id"
+                                    ),
+                                    {"fuente_id": existente},
+                                )
+                            ).scalar_one()
+                        )
+                        reporte.omitir(archivo, "Ya estaba ingestada (sha256).", omitidos)
                     continue
 
                 embeddings = await embedding_provider.embed([chunk.texto for chunk in chunks])

@@ -42,6 +42,31 @@ def _obtenido(resultado: dict) -> str:
     return citados
 
 
+def _verificar_referencia_esperada(resultado: dict, referencia_esperada: str) -> bool:
+    """Verifica si la respuesta cita la referencia esperada.
+    Criterio: alguna cita tiene numero == referencia_esperada,
+    O el texto de alguna cita contiene el encabezado esperado (ej. 'Artículo 86').
+    """
+    if not referencia_esperada:
+        return False
+    for cita in resultado.get("citas", []):
+        if cita.get("numero") == referencia_esperada:
+            return True
+        # Buscar en el texto citado el encabezado del artículo
+        texto = cita.get("cita_textual", "")
+        if not texto:
+            continue
+        # Normalizar: buscar "Artículo N" o "Art. N" donde N sea el número de la referencia
+        import re
+        m = re.match(r".*?(\d+[A-Za-z]?)$", referencia_esperada)
+        if m:
+            num = m.group(1)
+            patron = rf"Art[ií]culo\s+{re.escape(num)}"
+            if re.search(patron, texto, re.I):
+                return True
+    return False
+
+
 async def main(golden: Path, log_dir: Path) -> int:
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
@@ -95,10 +120,15 @@ async def main(golden: Path, log_dir: Path) -> int:
                             abst_correctas += 1
                     else:
                         fuente_total += 1
-                        acierto = (
-                            modo in {"redactado", "extractivo"}
-                            and caso["fuente_esperada"] in citados
-                        )
+                        # Si hay referencia_esperada, usarla; sino, fuente_esperada
+                        ref_esperada = caso.get("referencia_esperada")
+                        if ref_esperada:
+                            acierto = _verificar_referencia_esperada(resultado, ref_esperada)
+                        else:
+                            acierto = (
+                                modo in {"redactado", "extractivo"}
+                                and caso["fuente_esperada"] in citados
+                            )
                         if acierto and modo == "redactado":
                             fuente_redactado += 1
                         elif acierto and modo == "extractivo":

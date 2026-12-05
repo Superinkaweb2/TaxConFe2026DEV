@@ -36,6 +36,7 @@ postura: ""
 # true únicamente para documentos ficticios claramente marcados como prueba.
 es_prueba: false
 # La ingesta exige exactamente true tras la revisión humana.
+# Solo scripts/confirmar_corpus.py puede poner verificado: true (interacción humana).
 verificado: false
 ```
 

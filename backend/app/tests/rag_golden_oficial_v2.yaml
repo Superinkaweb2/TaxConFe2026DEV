@@ -1,0 +1,81 @@
+# rag_golden_oficial_v2.yaml
+# Preguntas de evaluación para el corpus oficial (versión 2).
+# Derivado por el agente del texto de los PDF; requiere revisión humana.
+# En v2: se agrega campo referencia_esperada (la pregunta solo cuenta como acierto
+# si alguna cita tiene esa referencia, o si el texto citado contiene el encabezado esperado).
+
+- pregunta: "¿Qué resuelve la Resolución de Superintendencia N° 000040-2022/SUNAT?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "Resolución de Superintendencia N.° 000040-2022/SUNAT"
+  referencia_esperada: "Resolución de Superintendencia N.° 000040-2022/SUNAT"
+  debe_abstenerse: false
+
+- pregunta: "¿Qué disposiciones dicta la Resolución de Superintendencia N° 000112-2021/SUNAT para el llevado del Registro de Ventas e Ingresos en forma electrónica?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "Resolución de Superintendencia N.° 000112-2021/SUNAT"
+  referencia_esperada: "Resolución de Superintendencia N.° 000112-2021/SUNAT"
+  debe_abstenerse: false
+
+- pregunta: "Según el Informe N° 089-2017-SUNAT/5D0000, ¿quién está facultado para solicitar la devolución de la retención del segundo párrafo del artículo 76° de la LIR efectuada indebidamente?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "Informe N.° 089-2017-SUNAT/5D0000"
+  referencia_esperada: "Informe N.° 089-2017-SUNAT/5D0000"
+  debe_abstenerse: false
+
+- pregunta: "¿Qué establece el Reglamento de la Ley del IGV e ISC, Capítulo V, sobre los comprobantes de pago falsos?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "D.S. 29-94-EF"
+  # En el PDF (página 3-4, Art. 19): "Artículo 19.- Comprobante de Pago Falso: Es aquel documento que es emitido en alguna de las siguientes situaciones: a) El emisor no se encuentra inscrito en el RUC... b) El número de RUC no corresponde... c) El emisor consigna una dirección falsa..."
+  referencia_esperada: "D.S. 29-94-EF Art. 19"
+  debe_abstenerse: false
+
+- pregunta: "¿Cómo se computa el término prescriptorio según el artículo 44 del Código Tributario?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "D.S. 133-2013-EF"
+  # En el PDF (CT Art. 44): "El término prescriptorio se computará: 1. Desde el uno (1) de enero del año siguiente a la fecha en que vence el plazo para la presentación..."
+  referencia_esperada: "D.S. 133-2013-EF Art. 44"
+  debe_abstenerse: false
+
+- pregunta: "¿Qué excepciones a la reserva tributaria establece el artículo 86 del Código Tributario?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "D.S. 133-2013-EF"
+  # En el PDF (CT Art. 86): "Constituyen excepciones a la reserva tributaria: a) Las solicitudes de información, exhibiciones de documentos... b) El intercambio de información con otros órganos... c) La información que deban suministrar..."
+  referencia_esperada: "D.S. 133-2013-EF Art. 86"
+  debe_abstenerse: false
+
+- pregunta: "¿Cuál fue el fallo de la RTF N° 02486-4-2017 sobre la devolución de retención a no domiciliados?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "RTF N.° 02486-4-2017"
+  # En el PDF (RTF 02486-4-2017, páginas 4-5, CONSIDERANDO 11-13 y FALLO): La RTF declara FUNDADA la apelación y revoca la resolución impugnada, declarando PROCEDENTE la devolución solicitada por ETESELVA S.R.L. del monto equivalente a la retención del segundo párrafo del art. 76° LIR, al no haber llegado a prestarse el servicio.
+  referencia_esperada: "RTF N.° 02486-4-2017"
+  debe_abstenerse: false
+
+- pregunta: "¿Cuál es la tasa del Impuesto a la Renta de tercera categoría para el ejercicio 2026?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: ""
+  # El artículo con la tasa (LIR Art. 56) no está en el corpus ingestado (solo CT, RS, Informe, Reglamento IGV, RTF)
+  referencia_esperada: ""
+  debe_abstenerse: true
+
+# 3 preguntas de nivel artículo en el Código Tributario con referencia_esperada
+
+- pregunta: "¿Qué establece el artículo 126 del Código Tributario sobre las pruebas de oficio?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "D.S. 133-2013-EF"
+  # En el PDF (CT Art. 126): "Para mejor resolver el órgano encargado podrá, en cualquier estado del procedimiento, ordenar de oficio las pruebas que juzgue necesarias y solicitar los informes..."
+  referencia_esperada: "D.S. 133-2013-EF Art. 126"
+  debe_abstenerse: false
+
+- pregunta: "¿Qué dispone el artículo 193 del Código Tributario sobre la autorización para abrir locales cerrados?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "D.S. 133-2013-EF"
+  # En el PDF (CT Art. 193): "Para la visita domiciliaria, la Administración Tributaria requerirá autorización escrita del Juez competente, salvo flagrancia delictiva..."
+  referencia_esperada: "D.S. 133-2013-EF Art. 193"
+  debe_abstenerse: false
+
+- pregunta: "¿Qué establece el artículo 3 del Código Tributario sobre la definición de obligación tributaria?"
+  fecha_referencia: "2024-01-01"
+  fuente_esperada: "D.S. 133-2013-EF"
+  # En el PDF (CT Art. 3): "La obligación tributaria nace de la ley y su cumplimiento es exigido por el Estado..." (texto muy largo, 27,510 chars, dividido en 67 partes)
+  referencia_esperada: "D.S. 133-2013-EF Art. 3"
+  debe_abstenerse: false
