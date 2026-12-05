@@ -1,0 +1,218 @@
+"""API del asistente: RBAC, conexión RAG restringida y auditoría append-only."""
+
+import ipaddress
+import json
+from datetime import date
+from typing import Any
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import text
+
+from app.api.auth import _set_local_empresa_ids, get_current_user, require_role
+from app.core.db import rag_engine, rag_session
+from app.core.rbac import (
+    ROL_ADMIN,
+    ROL_ESPECIALISTA,
+    ROL_REVISOR,
+    CurrentUser,
+)
+from app.rag.providers import crear_embedding_provider, crear_llm_provider
+from app.rag.retrieve import NIVEL_ETIQUETAS
+from app.rag.service import ProveedoresRAG, responder
+
+router = APIRouter(tags=["rag"])
+ROLES_CHAT = (ROL_ADMIN, ROL_ESPECIALISTA, ROL_REVISOR)
+MENSAJE_MODELO_NO_DISPONIBLE = "El asistente no está disponible en este momento"
+
+
+class ChatRequest(BaseModel):
+    pregunta: str = Field(min_length=1, max_length=1000)
+    fecha_referencia: date | None = None
+
+    @field_validator("pregunta")
+    @classmethod
+    def pregunta_con_contenido(cls, valor: str) -> str:
+        valor = valor.strip()
+        if not valor:
+            raise ValueError("La pregunta no puede estar vacía.")
+        return valor
+
+
+class FuenteResponse(BaseModel):
+    id: UUID
+    titulo: str
+    nivel: int
+    nivel_etiqueta: str
+    numero: str | None
+    vigente_desde: date | None
+    vigente_hasta: date | None
+    es_prueba: bool
+    cantidad_fragmentos: int
+
+
+def get_rag_providers() -> ProveedoresRAG:
+    """Punto de sustitución por proveedores falsos en las pruebas de API."""
+    return ProveedoresRAG(crear_llm_provider(), crear_embedding_provider())
+
+
+def _ensure_chat_access(user: CurrentUser, empresa_id: UUID) -> None:
+    roles = user.roles_for(empresa_id)
+    if user.es_admin_ff:
+        roles.add(ROL_ADMIN)
+    if empresa_id not in user.empresa_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tiene acceso a esta empresa",
+        )
+    if not roles.intersection(ROLES_CHAT):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tiene rol para usar el asistente en esta empresa",
+        )
+
+
+def _json(valor: Any) -> str:
+    return json.dumps(valor, ensure_ascii=False, default=str, separators=(",", ":"))
+
+
+async def _auditar_consulta(
+    request: Request,
+    user: CurrentUser,
+    empresa_id: UUID,
+    pregunta: str,
+    resultado: dict,
+    modelo: str,
+) -> None:
+    """Inserta consulta y bitácora con el rol RAG y la misma transacción."""
+    consulta_id = uuid4()
+    chunk_ids = [
+        int(fragmento["chunk_id"])
+        for fragmento in resultado["fragmentos_usados"]
+    ]
+    host = request.client.host if request.client else None
+    try:
+        ip = str(ipaddress.ip_address(host)) if host else None
+    except ValueError:
+        ip = None
+    async with rag_session() as session:
+        async with session.begin():
+            await _set_local_empresa_ids(session, user.empresa_ids)
+            await session.execute(
+                text(
+                    """
+                    INSERT INTO consulta_ia (
+                        id, empresa_id, usuario_id, pregunta, respuesta,
+                        chunk_ids, abstuvo, conflicto, modelo
+                    ) VALUES (
+                        :id, :empresa_id, :usuario_id, :pregunta,
+                        CAST(:respuesta AS jsonb), :chunk_ids,
+                        :abstuvo, :conflicto, :modelo
+                    )
+                    """
+                ),
+                {
+                    "id": consulta_id,
+                    "empresa_id": empresa_id,
+                    "usuario_id": user.id,
+                    "pregunta": pregunta,
+                    "respuesta": _json(resultado),
+                    "chunk_ids": chunk_ids,
+                    "abstuvo": resultado["abstencion"],
+                    "conflicto": resultado["conflicto"],
+                    "modelo": modelo,
+                },
+            )
+            await session.execute(
+                text(
+                    """
+                    INSERT INTO bitacora (
+                        empresa_id, usuario_id, accion, entidad, entidad_id,
+                        antes, despues, ip
+                    ) VALUES (
+                        :empresa_id, :usuario_id, 'ia_consulta', 'consulta_ia',
+                        :entidad_id, NULL, CAST(:despues AS jsonb), CAST(:ip AS inet)
+                    )
+                    """
+                ),
+                {
+                    "empresa_id": empresa_id,
+                    "usuario_id": user.id,
+                    "entidad_id": str(consulta_id),
+                    "despues": _json(
+                        {
+                            "consulta_ia_id": str(consulta_id),
+                            "abstencion": resultado["abstencion"],
+                            "motivo_abstencion": resultado["motivo_abstencion"],
+                            "conflicto": resultado["conflicto"],
+                            "chunk_ids": chunk_ids,
+                        }
+                    ),
+                    "ip": ip,
+                },
+            )
+
+
+@router.post("/empresas/{empresa_id}/chat")
+async def consultar_chat(
+    empresa_id: UUID,
+    payload: ChatRequest,
+    request: Request,
+    user: CurrentUser = Depends(get_current_user),
+    proveedores: ProveedoresRAG = Depends(get_rag_providers),
+) -> dict:
+    _ensure_chat_access(user, empresa_id)
+    resultado = await responder(
+        payload.pregunta,
+        payload.fecha_referencia,
+        proveedores,
+        rag_engine,
+    )
+    await _auditar_consulta(
+        request,
+        user,
+        empresa_id,
+        payload.pregunta,
+        resultado,
+        proveedores.llm.model,
+    )
+    if resultado["motivo_abstencion"] == "MODELO_NO_DISPONIBLE":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=MENSAJE_MODELO_NO_DISPONIBLE,
+        )
+    return resultado
+
+
+@router.get("/corpus/fuentes", response_model=list[FuenteResponse])
+async def listar_fuentes(
+    _user: CurrentUser = Depends(require_role(*ROLES_CHAT)),
+) -> list[dict]:
+    async with rag_session() as session:
+        filas = (
+            (
+                await session.execute(
+                    text(
+                        """
+                        SELECT f.id, f.titulo, f.nivel, f.numero,
+                            f.vigente_desde, f.vigente_hasta, f.es_prueba,
+                            count(c.id) AS cantidad_fragmentos
+                        FROM fuente_normativa f
+                        LEFT JOIN fuente_chunk c ON c.fuente_id = f.id
+                        GROUP BY f.id
+                        ORDER BY f.nivel, f.titulo, f.id
+                        """
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+    return [
+        {
+            **dict(fila),
+            "nivel_etiqueta": NIVEL_ETIQUETAS[int(fila["nivel"])],
+        }
+        for fila in filas
+    ]

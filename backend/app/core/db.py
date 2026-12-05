@@ -26,6 +26,17 @@ async_session = async_sessionmaker(
     expire_on_commit=False,
 )
 
+# El pipeline RAG y su auditoría usan exclusivamente el rol restringido.
+rag_engine = create_async_engine(
+    settings.database_url_rag,
+    pool_pre_ping=True,
+)
+rag_session = async_sessionmaker(
+    rag_engine,
+    class_=AsyncSession,
+    expire_on_commit=False,
+)
+
 
 async def get_session() -> AsyncIterator[AsyncSession]:
     """Entrega una sesión por request; el contexto RLS se fija antes de usarla."""
