@@ -6,7 +6,9 @@ mismo nombre base: `documento.txt` usa `documento.meta.yaml`. También se admite
 
 **No se adivinan metadatos.** Sin archivo YAML, sin campos obligatorios o sin
 `verificado: true`, el documento se omite y se informa el motivo. La verificación
-debe hacerla una persona contra la fuente oficial. Los documentos de
+debe hacerla una persona contra la fuente oficial y confirmarla por escrito; solo
+entonces un script (`confirmar_corpus.py` o `importar_fuentes.py --confirmar-lote`)
+pone `verificado: true`. El agente nunca lo pone. Los documentos de
 `corpus/prueba/` son ficticios: allí `verificado: true` solo certifica que sus
 metadatos de prueba son coherentes, no que tengan validez legal.
 
@@ -36,7 +38,8 @@ postura: ""
 # true únicamente para documentos ficticios claramente marcados como prueba.
 es_prueba: false
 # La ingesta exige exactamente true tras la revisión humana.
-# Solo scripts/confirmar_corpus.py puede poner verificado: true (interacción humana).
+# Solo scripts/confirmar_corpus.py o scripts/importar_fuentes.py --confirmar-lote
+# pueden poner verificado: true, tras una respuesta humana escrita.
 verificado: false
 ```
 

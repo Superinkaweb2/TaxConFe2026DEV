@@ -24,7 +24,7 @@ Diseño completo: `docs/DISENO.md`. Lista de tareas: `docs/TAREAS.md`.
 8. **RAG con cero alucinaciones:** respuestas con citas validadas por código contra los fragmentos recuperados; si no hay evidencia, abstención. Las fuentes de nivel 5 nunca se citan.
 9. **Dinero:** `numeric(18,2)` en BD y `Decimal` en Python. Nunca `float`.
 10. **Procesos pesados** (importar, cruzar, calcular, ingestar) van a workers ARQ, no dentro del request de la API.
-11. **Verificación de metadatos:** `verificado: true` solo lo pone `scripts/confirmar_corpus.py` tras respuesta humana. El agente NUNCA lo cambia a true.
+11. **Verificación de metadatos:** `verificado: true` solo lo pone un script tras una respuesta humana escrita (`scripts/confirmar_corpus.py` o `scripts/importar_fuentes.py --confirmar-lote`). El agente NUNCA lo pone.
 
 ## Stack
 Python 3.11+, FastAPI, SQLAlchemy 2 async + asyncpg, Alembic, pydantic-settings, pandas/openpyxl, ARQ + Redis, MinIO (S3), PostgreSQL 16 + pgvector, Ollama (`qwen2.5:3b`, `nomic-embed-text`) en desarrollo, Next.js (App Router) + Tailwind, pytest.

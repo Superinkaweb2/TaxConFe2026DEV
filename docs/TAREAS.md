@@ -56,3 +56,12 @@ Aceptación: iniciar sesión con un usuario semilla y ver solo sus empresas.
 - **Día 7:** chat en la UI, borradores con aprobación, flujo especialista→revisor, pruebas end-to-end.
 
 Las tareas detalladas de cada día las redacta Claude (con los formatos reales de archivos y fórmulas de casillas) al llegar a ese día.
+
+## DÍA 4 — Corpus y asistente (hoja de ruta vigente)
+
+- **T4.9 anterior (reingesta y evaluación v2):** reemplazada por T4.9 nueva.
+- **T4.9 (nueva) Importador de fuentes desde el Excel del gerente:** lee `docs/bateria_consultas_ff.xlsx` (hoja «Fuentes»), descarga solo los dominios permitidos de `corpus/sitios_permitidos.yaml` y crea metadatos sin verificar.
+- **T4.10 Chunker del Código Tributario y reingesta:** divide el Código Tributario por artículo y reingesta el corpus oficial.
+- **T5.1 Asistente conversacional:** modo conversación con el LLM, sin listas de frases.
+- **T5.2 Pruebas contra el Excel del gerente:** evalúa el asistente con la batería real de consultas.
+- **T5.3 Diseño del chat:** define la experiencia del chat y sus estados.

@@ -1,0 +1,11 @@
+# Dominios oficiales desde los que el importador puede descargar fuentes.
+# Se aceptan el dominio exacto y sus subdominios (por ejemplo,
+# charlas.sunat.gob.pe u orientacion.sunat.gob.pe).
+dominios:
+  - sunat.gob.pe
+  - gob.pe
+  - mef.gob.pe
+  - sbs.gob.pe
+  - elperuano.pe
+  - congreso.gob.pe
+  - comunidadandina.org
