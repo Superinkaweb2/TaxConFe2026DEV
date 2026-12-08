@@ -272,7 +272,7 @@ CREATE TABLE consulta_ia (            -- auditoría del chat
 
 ### 3.1 Ingesta (worker `rag`)
 
-1. **Registro de la fuente** con metadatos obligatorios: `nivel` (1-5), `tipo`, `numero`, `emisor`, fechas de vigencia y `url_oficial`. Sin metadatos no se ingesta. Un humano los valida al cargar.
+1. **Registro de la fuente** con metadatos obligatorios: `nivel` (1-5), `tipo`, `titulo`, `es_prueba` y `verificado`. `numero`, `emisor`, fechas, `sigla`, `url_oficial` y `archivo` son opcionales; una fuente queda localizada por el documento del corpus, por `url_oficial` o por `archivo`. Sin los obligatorios no se ingesta. Un humano los valida al cargar; `verificado: true` solo lo pone un script tras confirmación escrita.
 2. **Extracción de texto** (PDF/HTML) y limpieza.
 3. **Chunking estructural**, no por tamaño fijo: normas por artículo/inciso, informes por numeral/conclusiones, RTF por considerandos y fallo. Cada chunk guarda su `referencia` exacta (`Art. 56 LIR`).
 4. **Embeddings** con `EmbeddingProvider` (Ollama `nomic-embed-text`) en lotes, más `tsvector` español.

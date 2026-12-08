@@ -27,32 +27,42 @@ TIPOS_FUENTE = {
     "casacion",
     "boletin",
 }
-CAMPOS_OBLIGATORIOS = (
-    "nivel",
-    "tipo",
-    "titulo",
+CAMPOS_OBLIGATORIOS = ("nivel", "tipo", "titulo", "es_prueba", "verificado")
+CAMPOS_OPCIONALES = (
     "numero",
     "emisor",
+    "sigla",
     "fecha_publicacion",
     "vigente_desde",
+    "vigente_hasta",
     "url_oficial",
-    "es_prueba",
-    "verificado",
+    "archivo",
+    "tema",
+    "postura",
 )
 
 VALOR_PENDIENTE = "PENDIENTE"
 VALOR_COMPLETAR = "COMPLETAR"
-# Encabezado de artículo: "Artículo N.-", "Art. N.-", "Articulo N.-" al inicio de línea,
-# seguido obligatoriamente de ".-" (punto-guion) que marca el título del artículo.
-# Admite sufijos como "-A", "°" al número. Puede precederse de nota al pie "(55) ".
-# No coincide con "artículo 10 del Reglamento" ni "Para efecto del artículo 19".
-ARTICULO_RE = re.compile(r"^\s*(?:\(\d+\)\s*)?(?:Artículo|Articulo|Art\.?)\s+(\d+(?:[-\u00b0][A-Za-z]|[A-Za-z]?)?)\.\-", re.I)
+# Encabezado de artículo al inicio de línea. Reconoce "Artículo", "ARTÍCULO",
+# "Articulo", "ARTICULO" y "Art."; exige mayúscula inicial en la palabra para no
+# confundir citas como "el artículo 112". Admite "°"/"º", espacios antes de ".-",
+# sufijos "-A" y notas al pie "(NN) ".
+PALABRA_ARTICULO = r"(?:ART[I\u00cd]CULO|Art[i\u00ed]culo|ARTICULO|Articulo|ART\.?|Art\.?)"
+ARTICULO_RE = re.compile(
+    rf"^\s*(?:\(\d+\)\s*)?{PALABRA_ARTICULO}\s+(\d+)"
+    r"(?:\s*[\u00b0\u00ba]\s*)?(?:\s*-\s*([A-Za-z]))?(.*)$"
+)
+FIN_CUERPO_RE = re.compile(
+    r"^\s*(?:DISPOSICIONES\s+(?:TRANSITORIAS|FINALES|COMPLEMENTARIAS|DEROGATORIAS)|ANEXOS?)\b",
+    re.I,
+)
 ESTRUCTURA_RE = re.compile(
     r"^\s*(?:#{1,6}\s+.+|Considerando\b.*|Conclusiones\b.*|\d+(?:\.\d+)*[.)]\s+.+)",
     re.I,
 )
 MAX_FRAGMENTO = 1200
 SOLAPAMIENTO = 150
+MAX_PARTES_ARTICULO = 40
 
 
 class MetadataInvalida(ValueError):
@@ -110,6 +120,30 @@ def _fecha(valor: Any, campo: str) -> date:
     raise MetadataInvalida(f"{campo} debe ser una fecha.")
 
 
+def _fecha_opcional(valor: Any, campo: str) -> date | None:
+    """Una fecha opcional vacía o PENDIENTE se guarda como NULL."""
+    if valor is None:
+        return None
+    if isinstance(valor, str):
+        texto = valor.strip()
+        if not texto or texto.upper() == VALOR_PENDIENTE:
+            return None
+        valor = texto
+    return _fecha(valor, campo)
+
+
+def _texto_opcional(valor: Any, campo: str) -> str | None:
+    """Un texto opcional vacío o PENDIENTE se guarda como NULL."""
+    if valor is None:
+        return None
+    if not isinstance(valor, str):
+        raise MetadataInvalida(f"{campo} debe ser texto.")
+    texto = valor.strip()
+    if not texto or texto.upper() == VALOR_PENDIENTE:
+        return None
+    return texto
+
+
 def _contiene_completar(valor: Any) -> bool:
     """Verifica si un valor (o sus sub-valores) contiene COMPLETAR."""
     if isinstance(valor, str):
@@ -139,7 +173,15 @@ def cargar_metadata(archivo: Path) -> dict[str, Any]:
                 f"El campo '{campo}' contiene '{VALOR_COMPLETAR}'; complete el valor antes de ingestar."
             )
 
-    faltantes = [campo for campo in CAMPOS_OBLIGATORIOS if cruda.get(campo) in (None, "")]
+    faltantes = [
+        campo
+        for campo in ("nivel", "tipo", "titulo")
+        if cruda.get(campo) in (None, "")
+        or (
+            isinstance(cruda.get(campo), str)
+            and cruda[campo].strip().upper() == VALOR_PENDIENTE
+        )
+    ]
     if faltantes:
         raise MetadataInvalida(
             "Faltan campos obligatorios: " + ", ".join(faltantes) + "."
@@ -154,28 +196,30 @@ def cargar_metadata(archivo: Path) -> dict[str, Any]:
         raise MetadataInvalida("es_prueba debe ser true o false.")
 
     metadata = dict(cruda)
-    for campo in ("titulo", "numero", "emisor", "url_oficial"):
-        if not isinstance(cruda[campo], str) or not cruda[campo].strip():
-            raise MetadataInvalida(f"{campo} debe ser texto no vacío.")
-        valor = cruda[campo].strip()
-        # PENDIENTE en url_oficial se guarda como NULL
-        if campo == "url_oficial" and valor.upper() == VALOR_PENDIENTE:
-            metadata[campo] = None
-        else:
-            metadata[campo] = valor
-    for campo in ("sigla", "tema", "postura"):
-        valor = cruda.get(campo)
-        if valor is not None and not isinstance(valor, str):
-            raise MetadataInvalida(f"{campo} debe ser texto.")
-        metadata[campo] = valor.strip() if isinstance(valor, str) else None
-    for campo in ("fecha_publicacion", "vigente_desde"):
-        metadata[campo] = _fecha(cruda[campo], campo)
-    metadata["vigente_hasta"] = (
-        _fecha(cruda["vigente_hasta"], "vigente_hasta")
-        if cruda.get("vigente_hasta") not in (None, "")
-        else None
-    )
-    if metadata["vigente_hasta"] and metadata["vigente_hasta"] < metadata["vigente_desde"]:
+    if not isinstance(cruda["titulo"], str) or not cruda["titulo"].strip():
+        raise MetadataInvalida("titulo debe ser texto no vacío.")
+    metadata["titulo"] = cruda["titulo"].strip()
+
+    # Los campos de identificación y localización son opcionales; PENDIENTE = NULL.
+    for campo in (
+        "numero",
+        "emisor",
+        "sigla",
+        "tema",
+        "postura",
+        "url_oficial",
+        "archivo",
+    ):
+        metadata[campo] = _texto_opcional(cruda.get(campo), campo)
+
+    for campo in ("fecha_publicacion", "vigente_desde", "vigente_hasta"):
+        metadata[campo] = _fecha_opcional(cruda.get(campo), campo)
+
+    if (
+        metadata["vigente_hasta"]
+        and metadata["vigente_desde"]
+        and metadata["vigente_hasta"] < metadata["vigente_desde"]
+    ):
         raise MetadataInvalida("vigente_hasta no puede ser anterior a vigente_desde.")
     return metadata
 
@@ -247,38 +291,235 @@ def _preambulo_o_fallback(texto: str, inicio: int) -> list[Chunk]:
     return [Chunk("Preámbulo", preambulo)]
 
 
+@dataclass(frozen=True)
+class Encabezado:
+    """Encabezado de artículo detectado y su relación con el cuerpo vigente."""
+
+    linea: int
+    numero: str
+    texto: str
+    clase: str
+
+
+def _es_titulo_siguiente(linea: str) -> bool:
+    """Una línea que puede ser el título de un encabezado partido en dos."""
+    texto = linea.strip()
+    if not texto or len(texto) > 140:
+        return False
+    if not texto[0].isalpha() or texto[0].islower():
+        return False
+    if texto.endswith((".", ";", ":")):
+        return False
+    return True
+
+
+def _es_titulo_mayusculas(texto: str) -> bool:
+    letras = [caracter for caracter in texto if caracter.isalpha()]
+    return bool(letras) and all(caracter.isupper() for caracter in letras)
+
+
+def _aceptar_resto(resto: str) -> bool:
+    """Valida lo que sigue al número: '.- TÍTULO' o '. TÍTULO EN MAYÚSCULAS'."""
+    if re.match(r"^\s*\.\s*-", resto):
+        return True
+    if re.match(r"^\s*\.\s+", resto):
+        titulo = resto.split(".", 1)[1].strip()
+        return _es_titulo_mayusculas(titulo)
+    return False
+
+
+def _marcado_anterior(lineas: list[str], indice: int, ventana: int = 6) -> bool:
+    """Detecta si el encabezado sigue a una marca TEXTO ANTERIOR/VIGENTE HASTA."""
+    bloque = lineas[max(0, indice - ventana) : indice]
+    patron = re.compile(
+        r"^(?:\(\d+\)\s*)?TEXTO\s+"
+        r"(?:ANTERIOR|VIGENTE\s+HASTA(?:\s+EL\s+[\d.]+)?)"
+        r"\s*[*.)]*$"
+    )
+    posicion = None
+    for pos, linea in enumerate(bloque):
+        if patron.match(linea.strip().upper()):
+            posicion = pos
+    if posicion is None:
+        for pos in range(len(bloque) - 1):
+            if (
+                bloque[pos].strip().upper() == "TEXTO"
+                and re.match(r"^ANTERIOR\b", bloque[pos + 1].strip().upper())
+            ):
+                posicion = pos + 1
+    if posicion is None:
+        return False
+    return all(
+        not linea.strip() or len(linea.strip()) <= 12
+        for linea in bloque[posicion + 1 :]
+    )
+
+
+def detectar_encabezados(texto: str) -> list[Encabezado]:
+    """Encuentra encabezados de artículo, incluyendo los partidos en dos líneas."""
+    lineas = texto.splitlines()
+    encabezados: list[Encabezado] = []
+    for indice, linea in enumerate(lineas):
+        coincidencia = ARTICULO_RE.match(linea)
+        if not coincidencia:
+            continue
+        sufijo = coincidencia.group(2)
+        numero = coincidencia.group(1)
+        if sufijo:
+            numero += f"-{sufijo.upper()}"
+        resto = coincidencia.group(3)
+        es_encabezado = _aceptar_resto(resto)
+        if (
+            not es_encabezado
+            and not resto.strip()
+            and indice + 1 < len(lineas)
+            and _es_titulo_siguiente(lineas[indice + 1])
+        ):
+            es_encabezado = True
+        if es_encabezado:
+            clase = "anterior" if _marcado_anterior(lineas, indice) else "cuerpo"
+            encabezados.append(Encabezado(indice, numero, linea, clase))
+    return encabezados
+
+
+def _clave_articulo(numero: str) -> tuple[int, str]:
+    coincidencia = re.fullmatch(r"(\d+)(?:-([A-Z]))?", numero)
+    if not coincidencia:
+        return (0, numero)
+    return (int(coincidencia.group(1)), coincidencia.group(2) or "")
+
+
+def _marcar_duplicados(encabezados: list[Encabezado]) -> list[Encabezado]:
+    """Marca un encabezado repetido cuando después la secuencia continúa.
+
+    El Código Tributario incluye el texto anterior de un artículo sin la marca
+    ``TEXTO ANTERIOR`` (por ejemplo, el art. 39 tras la nota del D. Leg. 1533).
+    """
+    resultado: list[Encabezado] = []
+    ultimo_vigente: Encabezado | None = None
+    for indice, encabezado in enumerate(encabezados):
+        clase = encabezado.clase
+        if clase != "anterior" and ultimo_vigente is not None:
+            if encabezado.numero == ultimo_vigente.numero:
+                siguiente = None
+                for candidato in encabezados[indice + 1 :]:
+                    if candidato.numero != encabezado.numero:
+                        siguiente = candidato
+                        break
+                if (
+                    siguiente is not None
+                    and _clave_articulo(siguiente.numero)
+                    > _clave_articulo(encabezado.numero)
+                ):
+                    clase = "anterior"
+        nuevo = Encabezado(
+            encabezado.linea, encabezado.numero, encabezado.texto, clase
+        )
+        resultado.append(nuevo)
+        if clase != "anterior":
+            ultimo_vigente = nuevo
+    return resultado
+
+
+def analizar_estructura(
+    texto: str,
+) -> tuple[list[Encabezado], list[Encabezado], int, int]:
+    """Devuelve encabezados clasificados, los del cuerpo, y los límites de línea."""
+    lineas = texto.splitlines()
+    encabezados = _marcar_duplicados(detectar_encabezados(texto))
+    no_anteriores = [h for h in encabezados if h.clase != "anterior"]
+
+    mejor: list[Encabezado] = []
+    actual: list[Encabezado] = []
+    for encabezado in no_anteriores:
+        if not actual:
+            actual = [encabezado]
+        elif _clave_articulo(encabezado.numero) > _clave_articulo(
+            actual[-1].numero
+        ):
+            actual.append(encabezado)
+        else:
+            if len(actual) > len(mejor):
+                mejor = actual
+            actual = [encabezado]
+    if len(actual) > len(mejor):
+        mejor = actual
+    if len(mejor) < 3:
+        mejor = no_anteriores
+
+    inicio = mejor[0].linea if mejor else 0
+    fin = len(lineas)
+    for indice in range(inicio, len(lineas)):
+        if FIN_CUERPO_RE.match(lineas[indice]):
+            fin = indice
+            break
+
+    finales: list[Encabezado] = []
+    for encabezado in encabezados:
+        if encabezado.linea < inicio:
+            clase = "anterior" if encabezado.clase == "anterior" else "preambulo"
+        elif encabezado.linea < fin:
+            clase = "anterior" if encabezado.clase == "anterior" else "cuerpo"
+        else:
+            clase = "anterior" if encabezado.clase == "anterior" else "anexo"
+        finales.append(
+            Encabezado(encabezado.linea, encabezado.numero, encabezado.texto, clase)
+        )
+
+    cuerpo = [h for h in finales if inicio <= h.linea < fin]
+    return finales, cuerpo, inicio, fin
+
+
+def _chunks_de_articulo(contenido: str, referencia_base: str) -> list[Chunk]:
+    if len(contenido) <= MAX_FRAGMENTO:
+        return [Chunk(referencia_base, contenido)]
+    ventanas = _ventanas(contenido)
+    if len(ventanas) > 15:
+        logging.warning(
+            "Artículo %s genera %d partes (>15); revisar chunking.",
+            referencia_base,
+            len(ventanas),
+        )
+    return [
+        Chunk(
+            f"{referencia_base} (parte {i})" if len(ventanas) > 1 else referencia_base,
+            ventana,
+        )
+        for i, ventana in enumerate(ventanas, 1)
+    ]
+
+
 def chunks_por_articulos(texto: str, sigla: str | None = None) -> list[Chunk]:
     lineas = texto.splitlines()
-    encabezados = [
-        (indice, ARTICULO_RE.match(linea))
-        for indice, linea in enumerate(lineas)
-        if ARTICULO_RE.match(linea)
-    ]
-    if not encabezados:
+    encabezados, cuerpo, inicio, fin = analizar_estructura(texto)
+    if not encabezados or not cuerpo:
         return []
-    chunks = _preambulo_o_fallback(texto, sum(len(l) + 1 for l in lineas[: encabezados[0][0]]))
-    for posicion, (inicio, coincidencia) in enumerate(encabezados):
-        fin = encabezados[posicion + 1][0] if posicion + 1 < len(encabezados) else len(lineas)
-        contenido = "\n".join(lineas[inicio:fin]).strip()
-        if not contenido or coincidencia is None:
+
+    inicio_texto = sum(len(linea) + 1 for linea in lineas[:inicio])
+    chunks = _preambulo_o_fallback(texto, inicio_texto)
+
+    for posicion, encabezado in enumerate(cuerpo):
+        fin_articulo = (
+            cuerpo[posicion + 1].linea if posicion + 1 < len(cuerpo) else fin
+        )
+        contenido = "\n".join(lineas[encabezado.linea : fin_articulo]).strip()
+        if not contenido:
             continue
-        numero = coincidencia.group(1)
-        referencia_base = f"Art. {numero}"
-        if sigla:
-            referencia_base = f"{sigla} {referencia_base}"
-        # Si el artículo es muy largo, dividirlo en ventanas con solapamiento
-        if len(contenido) > MAX_FRAGMENTO:
-            ventanas = _ventanas(contenido)
-            if len(ventanas) > 15:
-                logging.warning(
-                    "Artículo %s genera %d partes (>15); revisar chunking.",
-                    referencia_base, len(ventanas)
-                )
-            for i, ventana in enumerate(ventanas):
-                ref = f"{referencia_base} (parte {i+1})" if len(ventanas) > 1 else referencia_base
-                chunks.append(Chunk(ref, ventana))
-        else:
-            chunks.append(Chunk(referencia_base, contenido))
+        referencia_base = (
+            f"{sigla} Art. {encabezado.numero}"
+            if sigla
+            else f"Art. {encabezado.numero}"
+        )
+        if encabezado.clase == "anterior":
+            referencia_base += " (texto anterior)"
+        chunks.extend(_chunks_de_articulo(contenido, referencia_base))
+
+    anexo = "\n".join(lineas[fin:]).strip()
+    if anexo:
+        partes = chunks_fallback(anexo)
+        for indice, parte in enumerate(partes, 1):
+            referencia = "Anexo" if len(partes) == 1 else f"Anexo (parte {indice})"
+            chunks.append(Chunk(referencia, parte.texto))
     return chunks
 
 

@@ -162,8 +162,9 @@ class TestMetadata:
         assert meta["numero"] == "Informe 052-2018-SUNAT/7T0000"
         assert meta["emisor"] == "SUNAT"
         assert meta["verificado"] is False
-        assert "fecha_publicacion" in pendientes
-        assert "vigente_desde" in pendientes
+        assert meta["fecha_publicacion"] == ""
+        assert "fecha_publicacion" not in pendientes
+        assert "vigente_desde" not in pendientes
 
     def test_rs_extrae_numero_sin_inventar_fecha(self, importador) -> None:
         meta, pendientes = importador.inferir_metadata(
@@ -173,8 +174,8 @@ class TestMetadata:
         assert meta["nivel"] == 1
         assert meta["tipo"] == "norma"
         assert meta["numero"] == "RS 000047-2026/SUNAT"
-        assert meta["fecha_publicacion"] == "PENDIENTE"
-        assert "fecha_publicacion" in pendientes
+        assert meta["fecha_publicacion"] == ""
+        assert "fecha_publicacion" not in pendientes
 
     def test_dleg_1669_toma_fecha_de_el_peruano(self, importador) -> None:
         meta, pendientes = importador.inferir_metadata(
@@ -185,7 +186,7 @@ class TestMetadata:
         assert meta["tipo"] == "norma"
         assert meta["numero"] == "D.Leg. 1669"
         assert meta["fecha_publicacion"] == "2024-09-28"
-        assert "vigente_desde" in pendientes
+        assert "vigente_desde" not in pendientes
 
     def test_faq_sunat_nivel_2_provisional(self, importador) -> None:
         meta, pendientes = importador.inferir_metadata(
@@ -194,8 +195,8 @@ class TestMetadata:
         )
         assert meta["nivel"] == 2
         assert meta["tipo"] == "informe_sunat"
-        assert meta["numero"] == "PENDIENTE"
-        assert "numero" in pendientes
+        assert meta["numero"] == ""
+        assert "numero" not in pendientes
         assert "provisional" in meta["nota"]
 
     def test_varias_rs_quedan_pendientes(self, importador) -> None:
@@ -203,8 +204,8 @@ class TestMetadata:
             "RS 234-2005/SUNAT, art. 5 (texto según RS 011-2006/SUNAT)",
             "https://www.sunat.gob.pe/legislacion/superin/2006/011.htm",
         )
-        assert meta["numero"] == "PENDIENTE"
-        assert "numero" in pendientes
+        assert meta["numero"] == ""
+        assert "numero" not in pendientes
 
     def test_campos_pendientes_detecta_completar(self, importador) -> None:
         meta = {
@@ -221,6 +222,164 @@ class TestMetadata:
             "nota": "COMPLETAR",
         }
         assert "nota" in importador.campos_pendientes(meta)
+
+    def test_opcionales_vacios_no_bloquean(self, importador) -> None:
+        meta = {
+            "nivel": 1,
+            "tipo": "norma",
+            "titulo": "Charla de prueba",
+            "numero": "",
+            "emisor": "",
+            "fecha_publicacion": "",
+            "vigente_desde": "",
+            "vigente_hasta": "",
+            "url_oficial": "",
+            "archivo": "charlas/charla.pdf",
+            "es_prueba": False,
+            "verificado": False,
+        }
+        assert importador.campos_pendientes(meta) == []
+
+    def test_pendiente_en_opcional_no_bloquea(self, importador) -> None:
+        meta = {
+            "nivel": 1,
+            "tipo": "norma",
+            "titulo": "Norma con datos por confirmar",
+            "numero": "PENDIENTE",
+            "emisor": "PENDIENTE",
+            "fecha_publicacion": "PENDIENTE",
+            "vigente_desde": "PENDIENTE",
+            "url_oficial": "PENDIENTE",
+            "archivo": "normas/archivo.pdf",
+            "es_prueba": False,
+            "verificado": False,
+        }
+        assert importador.campos_pendientes(meta) == []
+
+    def test_pendiente_en_titulo_bloquea(self, importador) -> None:
+        meta = {
+            "nivel": 1,
+            "tipo": "norma",
+            "titulo": "PENDIENTE",
+            "url_oficial": "https://www.sunat.gob.pe/a.pdf",
+            "es_prueba": False,
+            "verificado": False,
+        }
+        assert "titulo" in importador.campos_pendientes(meta)
+
+    def test_archivo_local_no_bloquea_sin_url(self, importador, tmp_path: Path) -> None:
+        pdf = tmp_path / "charla.pdf"
+        pdf.write_bytes(_pdf("charla"))
+        meta = {
+            "nivel": 2,
+            "tipo": "informe_sunat",
+            "titulo": "Charla de prueba",
+            "url_oficial": "",
+            "es_prueba": False,
+            "verificado": False,
+        }
+        assert importador.campos_pendientes(meta, pdf) == []
+
+    def test_sin_url_ni_archivo_bloquea(self, importador) -> None:
+        meta = {
+            "nivel": 2,
+            "tipo": "informe_sunat",
+            "titulo": "Charla de prueba",
+            "url_oficial": "",
+            "es_prueba": False,
+            "verificado": False,
+        }
+        assert "url_oficial" in importador.campos_pendientes(meta)
+
+    def test_generar_meta_yaml_incluye_archivo(self, importador) -> None:
+        texto = importador.generar_meta_yaml(
+            {
+                "nivel": 1,
+                "tipo": "norma",
+                "titulo": "Norma local",
+                "archivo": "normas/norma.pdf",
+                "es_prueba": False,
+                "verificado": False,
+            }
+        )
+        meta = yaml.safe_load(texto)
+        assert meta["archivo"] == "normas/norma.pdf"
+
+
+class TestRegistrarLocales:
+    def test_crea_ficha_sin_adivinar_nivel_ni_tipo(
+        self, importador, tmp_path: Path
+    ) -> None:
+        corpus = tmp_path / "oficial"
+        corpus.mkdir()
+        (corpus / "charla_detracciones_2026.pdf").write_bytes(_pdf("charla"))
+        (corpus / "informe_089.pdf").write_bytes(_pdf("informe"))
+        (corpus / "informe_089.meta.yaml").write_text(
+            _meta_completa(
+                importador,
+                "Informe 089",
+                "https://www.sunat.gob.pe/informe_089.pdf",
+            ),
+            encoding="utf-8",
+        )
+
+        reporte = importador.registrar_locales(
+            corpus,
+            tmp_path / "registro.txt",
+            salida=lambda _texto: None,
+        )
+
+        assert len(reporte.fichas) == 1
+        assert len(reporte.duplicados) == 1
+        assert reporte.fichas[0].pendientes == ["nivel", "tipo"]
+        ficha = yaml.safe_load(
+            (corpus / "charla_detracciones_2026.meta.yaml").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert ficha["titulo"] == "Charla detracciones 2026"
+        assert ficha["nivel"] == "PENDIENTE"
+        assert ficha["tipo"] == "PENDIENTE"
+        assert ficha["archivo"] == "charla_detracciones_2026.pdf"
+        assert ficha["url_oficial"] == "PENDIENTE"
+        assert ficha["es_prueba"] is False
+        assert ficha["verificado"] is False
+
+    def test_no_sobrescribe_y_omite_no_usar(self, importador, tmp_path: Path) -> None:
+        corpus = tmp_path / "oficial"
+        corpus.mkdir()
+        original = _meta_completa(
+            importador,
+            "Ya registrada",
+            "https://www.sunat.gob.pe/ya.pdf",
+        )
+        (corpus / "ya.meta.yaml").write_text(original, encoding="utf-8")
+        (corpus / "ya.pdf").write_bytes(_pdf("ya"))
+        no_usar = corpus / "no_usar"
+        no_usar.mkdir()
+        (no_usar / "descartado.pdf").write_bytes(_pdf("no usar"))
+
+        reporte = importador.registrar_locales(
+            corpus,
+            tmp_path / "registro.txt",
+            salida=lambda _texto: None,
+        )
+
+        assert reporte.fichas == []
+        assert (corpus / "ya.meta.yaml").read_text(encoding="utf-8") == original
+        assert not (no_usar / "descartado.meta.yaml").exists()
+
+    def test_corpus_inexistente_reporta_fallido(
+        self, importador, tmp_path: Path
+    ) -> None:
+        reporte = importador.registrar_locales(
+            tmp_path / "no_existe",
+            tmp_path / "registro.txt",
+            salida=lambda _texto: None,
+        )
+
+        assert len(reporte.fallidos) == 1
+        assert "no existe" in reporte.fallidos[0].motivo
 
 
 class TestDescargasSimuladas:
@@ -441,7 +600,7 @@ class TestConfirmarLote:
                 importador,
                 "Con pendiente",
                 "https://www.sunat.gob.pe/pendiente.pdf",
-                numero="PENDIENTE",
+                nivel="PENDIENTE",
             ),
             encoding="utf-8",
         )

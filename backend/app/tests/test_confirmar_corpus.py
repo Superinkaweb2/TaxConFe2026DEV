@@ -132,6 +132,72 @@ class TestPENDIENTESinEnlace:
         assert metadata["url_oficial"] == "https://sunat.gob.pe/norma.pdf"
 
 
+class TestValidarMetadatosConfirmacion:
+    """La confirmación acepta opcionales vacíos pero exige lo mínimo."""
+
+    def _modulo(self):
+        return TestConfirmarCorpusScript()._import_script()
+
+    def test_opcionales_vacios_y_archivo_valido(self, tmp_path: Path) -> None:
+        module = self._modulo()
+        doc = tmp_path / "charla.pdf"
+        doc.write_bytes(b"%PDF-1.4\n%%EOF\n")
+        meta = {
+            "nivel": 2,
+            "tipo": "informe_sunat",
+            "titulo": "Charla de prueba",
+            "numero": VALOR_PENDIENTE,
+            "fecha_publicacion": "",
+            "vigente_desde": "",
+            "url_oficial": VALOR_PENDIENTE,
+            "archivo": "charla.pdf",
+            "es_prueba": False,
+            "verificado": False,
+        }
+        assert module.validar_metadatos(meta, doc) == []
+
+    def test_sin_titulo_ni_localizador_no_valida(self) -> None:
+        module = self._modulo()
+        meta = {
+            "nivel": 2,
+            "tipo": "informe_sunat",
+            "titulo": "",
+            "url_oficial": "",
+            "es_prueba": False,
+            "verificado": False,
+        }
+        errores = module.validar_metadatos(meta, None)
+        assert any("titulo" in error for error in errores)
+        assert any("url_oficial" in error for error in errores)
+
+    def test_completar_en_opcional_bloquea(self) -> None:
+        module = self._modulo()
+        meta = {
+            "nivel": 1,
+            "tipo": "norma",
+            "titulo": "Norma",
+            "numero": VALOR_COMPLETAR,
+            "url_oficial": "https://www.sunat.gob.pe/a.pdf",
+            "es_prueba": False,
+            "verificado": False,
+        }
+        errores = module.validar_metadatos(meta, None)
+        assert any("numero" in error for error in errores)
+
+    def test_nivel_invalido_bloquea(self) -> None:
+        module = self._modulo()
+        meta = {
+            "nivel": "PENDIENTE",
+            "tipo": "norma",
+            "titulo": "Norma",
+            "url_oficial": "https://www.sunat.gob.pe/a.pdf",
+            "es_prueba": False,
+            "verificado": False,
+        }
+        errores = module.validar_metadatos(meta, None)
+        assert any("nivel" in error for error in errores)
+
+
 class TestConfirmarCorpusScript:
     """Tests del script interactivo confirmar_corpus.py con entradas simuladas."""
 
@@ -237,6 +303,82 @@ verificado: false
         meta_actualizado = yaml.safe_load(meta.read_text(encoding="utf-8"))
         assert meta_actualizado["verificado"] is True
         assert meta_actualizado["url_oficial"] == VALOR_PENDIENTE
+
+    def test_script_opcionales_vacios_verifica(self, tmp_path: Path) -> None:
+        module = self._import_script()
+
+        oficial = tmp_path / "oficial"
+        oficial.mkdir()
+
+        doc = oficial / "test.pdf"
+        doc.write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+        meta = oficial / "test.meta.yaml"
+        meta.write_text(
+            f"""nivel: 2
+tipo: informe_sunat
+titulo: "Charla de prueba"
+numero: {VALOR_PENDIENTE}
+emisor:
+fecha_publicacion:
+vigente_desde:
+url_oficial: {VALOR_PENDIENTE}
+archivo: test.pdf
+es_prueba: false
+verificado: false
+""",
+            encoding="utf-8",
+        )
+
+        entradas = [
+            "",  # nivel (mantener)
+            "",  # tipo (mantener)
+            "s",  # confirmar
+        ]
+
+        with patch("builtins.input", side_effect=entradas):
+            resultado = module.main(oficial)
+
+        assert resultado == 0
+
+        meta_actualizado = yaml.safe_load(meta.read_text(encoding="utf-8"))
+        assert meta_actualizado["verificado"] is True
+        assert meta_actualizado["url_oficial"] == VALOR_PENDIENTE
+        assert meta_actualizado["archivo"] == "test.pdf"
+
+    def test_script_no_verifica_sin_titulo(self, tmp_path: Path) -> None:
+        module = self._import_script()
+
+        oficial = tmp_path / "oficial"
+        oficial.mkdir()
+
+        doc = oficial / "test.pdf"
+        doc.write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+        meta = oficial / "test.meta.yaml"
+        meta.write_text(
+            """nivel: 2
+tipo: informe_sunat
+titulo: ""
+url_oficial: https://ejemplo.com/doc.pdf
+es_prueba: false
+verificado: false
+""",
+            encoding="utf-8",
+        )
+
+        entradas = [
+            "",  # nivel (mantener)
+            "",  # tipo (mantener)
+        ]
+
+        with patch("builtins.input", side_effect=entradas):
+            resultado = module.main(oficial)
+
+        assert resultado == 0
+
+        meta_actualizado = yaml.safe_load(meta.read_text(encoding="utf-8"))
+        assert meta_actualizado["verificado"] is False
 
     def test_script_cancela_sin_verificar(self, tmp_path: Path) -> None:
         module = self._import_script()

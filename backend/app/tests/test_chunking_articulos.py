@@ -122,3 +122,122 @@ class TestChunkingArticulos:
 
         # Verificar que hay advertencia en logs
         assert any("partes (>15)" in m.message for m in caplog.records)
+
+
+class TestVariantesDetector:
+    """Variantes reales de encabezados del Código Tributario y los CDI."""
+
+    def test_articulo_mayusculas_con_acento(self):
+        texto = "ARTÍCULO 44.- CÓMPUTO DE PLAZOS\nContenido."
+        chunks = chunks_por_articulos(texto, "CT")
+
+        assert [c.referencia for c in chunks] == ["CT Art. 44"]
+
+    def test_grado_con_espacios_antes_del_punto_guion(self):
+        texto = (
+            "Artículo 44°.- PRIMERO\nContenido.\n\n"
+            "Artículo 45 .- SEGUNDO\nContenido.\n\n"
+            "Artículo 46 . - TERCERO\nContenido."
+        )
+        chunks = chunks_por_articulos(texto, "CT")
+
+        assert [c.referencia for c in chunks] == [
+            "CT Art. 44",
+            "CT Art. 45",
+            "CT Art. 46",
+        ]
+
+    def test_encabezado_partido_en_dos_lineas(self):
+        texto = (
+            "Artículo 10°\nRENTA DE FUENTE PERUANA\nContenido.\n\n"
+            "Artículo 11°\nRENTA DE FUENTE EXTRANJERA\nContenido.\n\n"
+            "Artículo 12°\nOTROS INGRESOS\nContenido."
+        )
+        chunks = chunks_por_articulos(texto, "CDI")
+
+        assert [c.referencia for c in chunks] == [
+            "CDI Art. 10",
+            "CDI Art. 11",
+            "CDI Art. 12",
+        ]
+
+    def test_nota_numerada_antes_del_encabezado(self):
+        texto = "(134) Artículo 98°.- COMPOSICIÓN DEL TRIBUNAL\nContenido."
+        chunks = chunks_por_articulos(texto, "CT")
+
+        assert [c.referencia for c in chunks] == ["CT Art. 98"]
+
+    def test_cita_con_grado_no_es_encabezado(self):
+        texto = (
+            "Artículo 6.- TÍTULO\n"
+            "Artículo 12° de la Ley N° 123 no es un encabezado.\n"
+            "Contenido."
+        )
+        chunks = chunks_por_articulos(texto, "CT")
+
+        assert [c.referencia for c in chunks] == ["CT Art. 6"]
+
+    def test_articulo_con_punto_y_titulo_capitalizado_no_es_encabezado(self):
+        texto = (
+            "Artículo 6.- TÍTULO\n"
+            "Artículo 118°. De oficio, la Administración puede declarar.\n"
+            "Contenido."
+        )
+        chunks = chunks_por_articulos(texto, "CT")
+
+        assert [c.referencia for c in chunks] == ["CT Art. 6"]
+
+    def test_numero_seguido_de_raya_no_es_encabezado(self):
+        texto = (
+            "Artículo 6.- TÍTULO\n"
+            "Artículo 173°\n"
+            "− Texto con viñeta que continúa la línea anterior.\n"
+            "Contenido."
+        )
+        chunks = chunks_por_articulos(texto, "CT")
+
+        assert [c.referencia for c in chunks] == ["CT Art. 6"]
+
+    def test_punto_y_titulo_en_mayusculas_si_es_encabezado(self):
+        texto = (
+            "Artículo 11.- ANTERIOR\nContenido.\n\n"
+            "Artículo 12. PRESUNCIÓN DE INGRESOS\nContenido.\n\n"
+            "Artículo 13.- SIGUIENTE\nContenido."
+        )
+        chunks = chunks_por_articulos(texto, "CT")
+
+        assert [c.referencia for c in chunks] == [
+            "CT Art. 11",
+            "CT Art. 12",
+            "CT Art. 13",
+        ]
+
+    def test_duplicado_con_secuencia_posterior_es_texto_anterior(self):
+        texto = (
+            "Artículo 38.- ANTERIOR\nContenido.\n\n"
+            "Artículo 39.- DEVOLUCIONES\nTexto vigente.\n\n"
+            "Artículo 39.- DEVOLUCIONES\nTexto anterior del artículo.\n\n"
+            "Artículo 40.- OTRO\nContenido."
+        )
+        chunks = chunks_por_articulos(texto, "CT")
+
+        assert [c.referencia for c in chunks] == [
+            "CT Art. 38",
+            "CT Art. 39",
+            "CT Art. 39 (texto anterior)",
+            "CT Art. 40",
+        ]
+
+    def test_corte_en_disposiciones_finales(self):
+        texto = (
+            "Artículo 1.- UNO\nContenido.\n\n"
+            "Artículo 2.- DOS\nContenido.\n\n"
+            "Artículo 3.- TRES\nContenido.\n\n"
+            "DISPOSICIONES FINALES\n"
+            "Artículo 99.- ANEXO QUE NO DEBE SER ARTÍCULO\nContenido del anexo."
+        )
+        chunks = chunks_por_articulos(texto, "CT")
+
+        refs = [c.referencia for c in chunks]
+        assert "CT Art. 99" not in refs
+        assert any(ref.startswith("Anexo") for ref in refs)

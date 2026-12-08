@@ -3,22 +3,24 @@
 import argparse
 from pathlib import Path
 
-PLANTILLA = """# Completa todos los campos obligatorios con datos comprobados por una persona.
-# No inventes metadatos. Mientras verificado no sea true, la fuente no se ingesta.
-nivel:  # entero de 1 a 5
-tipo:  # norma | informe_sunat | oficio | rtf_observancia | rtf | casacion | boletin
-titulo: ""
-numero: ""
-emisor: ""
+PLANTILLA = """# Completa nivel, tipo y titulo. Los demás campos son opcionales: déjalos
+# vacíos si no los has comprobado; no inventes metadatos. Mientras verificado
+# no sea true, la fuente no se ingesta.
+nivel:  # entero de 1 a 5 (obligatorio)
+tipo:  # norma | informe_sunat | oficio | rtf_observancia | rtf | casacion | boletin (obligatorio)
+titulo: ""  # obligatorio
+numero: ""  # opcional
+emisor: ""  # opcional
 sigla:  # opcional
-fecha_publicacion:  # AAAA-MM-DD
-vigente_desde:  # AAAA-MM-DD
+fecha_publicacion:  # opcional; AAAA-MM-DD
+vigente_desde:  # opcional; AAAA-MM-DD
 vigente_hasta:  # opcional; AAAA-MM-DD
-url_oficial: ""
+url_oficial: ""  # opcional si el PDF está en el corpus
+archivo: ""  # opcional; ruta relativa del documento local
 tema:  # opcional
 postura:  # opcional
-es_prueba: false
-verificado: false
+es_prueba: false  # obligatorio
+verificado: false  # obligatorio; solo un script tras confirmación humana
 """
 
 

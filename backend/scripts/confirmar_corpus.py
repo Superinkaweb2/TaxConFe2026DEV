@@ -105,7 +105,73 @@ def mostrar_metadatos(meta: dict, archivo: Path) -> None:
     print(f"Tipo:         {meta.get('tipo', '')}")
     print(f"Fecha publ.:  {meta.get('fecha_publicacion', '')}")
     print(f"Vigente desde: {meta.get('vigente_desde', '')}")
+    print(f"Vigente hasta: {meta.get('vigente_hasta', '')}")
     print(f"URL oficial:  {meta.get('url_oficial', '')}")
+    print(f"Archivo:      {meta.get('archivo', '')}")
+
+
+def validar_metadatos(meta: dict, documento: Path | None) -> list[str]:
+    """Valida lo mínimo para confirmar; los campos opcionales pueden faltar."""
+    errores: list[str] = []
+    titulo = meta.get("titulo")
+    if (
+        not isinstance(titulo, str)
+        or not titulo.strip()
+        or titulo.strip().upper() in (VALOR_PENDIENTE, VALOR_COMPLETAR)
+    ):
+        errores.append("titulo debe ser texto no vacío.")
+
+    nivel = meta.get("nivel")
+    if type(nivel) is not int or not 1 <= nivel <= 5:
+        errores.append("nivel debe ser un entero entre 1 y 5.")
+    if meta.get("tipo") not in TIPOS_FUENTE:
+        errores.append("tipo no pertenece a la lista permitida.")
+    if not isinstance(meta.get("es_prueba"), bool):
+        errores.append("es_prueba debe ser true o false.")
+
+    for campo, valor in meta.items():
+        if isinstance(valor, str) and VALOR_COMPLETAR in valor:
+            errores.append(f"{campo} todavía contiene {VALOR_COMPLETAR}.")
+
+    url = meta.get("url_oficial")
+    url_texto = url.strip() if isinstance(url, str) else ""
+    url_valida = bool(url_texto) and url_texto.upper() != VALOR_PENDIENTE
+    archivo = meta.get("archivo")
+    archivo_texto = archivo.strip() if isinstance(archivo, str) else ""
+    archivo_valido = bool(archivo_texto) and archivo_texto.upper() != VALOR_PENDIENTE
+    documento_local = (
+        documento is not None
+        and documento.exists()
+        and documento.suffix.lower() in {".pdf", ".txt", ".md"}
+    )
+    if not (url_valida or archivo_valido or documento_local):
+        errores.append("falta url_oficial o archivo local.")
+    elif url_valida and not (url_texto.startswith("http://") or url_texto.startswith("https://")):
+        errores.append("url_oficial debe empezar con http:// o https://.")
+
+    for campo in CAMPOS_FECHA:
+        valor = meta.get(campo)
+        if valor in (None, ""):
+            continue
+        if isinstance(valor, date):
+            continue
+        if isinstance(valor, str) and valor.strip().upper() == VALOR_PENDIENTE:
+            continue
+        if not isinstance(valor, str) or not validar_fecha(valor.strip()):
+            errores.append(f"{campo} debe tener formato AAAA-MM-DD.")
+
+    desde = meta.get("vigente_desde")
+    hasta = meta.get("vigente_hasta")
+    if (
+        isinstance(desde, str)
+        and isinstance(hasta, str)
+        and validar_fecha(desde.strip())
+        and validar_fecha(hasta.strip())
+        and hasta.strip() < desde.strip()
+    ):
+        errores.append("vigente_hasta no puede ser anterior a vigente_desde.")
+
+    return errores
 
 
 def main(ruta_base: Path) -> int:
@@ -143,59 +209,85 @@ def main(ruta_base: Path) -> int:
 
         mostrar_metadatos(meta, doc_archivo or archivo_meta)
 
-        # Para cada campo en COMPLETAR, pedir valor
-        for campo, valor in meta.items():
-            if isinstance(valor, str) and VALOR_COMPLETAR in valor:
-                while True:
-                    if campo in CAMPOS_FECHA:
-                        entrada = leer_entrada_opcional(
-                            f"  {campo} (AAAA-MM-DD)",
-                            default="",
-                            validator=validar_fecha,
-                        )
-                    elif campo == "url_oficial":
-                        entrada = leer_entrada_opcional(
-                            f"  {campo} (URL o Enter para PENDIENTE)",
-                            default="",
-                            validator=validar_url,
-                            allow_empty=True,
-                        )
-                    else:
-                        entrada = leer_entrada(f"  {campo}", default="")
+        # Para cada campo en COMPLETAR, pedir valor. Los opcionales admiten vacío.
+        for campo, valor in list(meta.items()):
+            if not isinstance(valor, str) or VALOR_COMPLETAR not in valor:
+                continue
+            if campo in ("nivel", "tipo"):
+                continue
+            requerido = campo == "titulo"
+            if campo in CAMPOS_FECHA:
+                entrada = leer_entrada_opcional(
+                    f"  {campo} (AAAA-MM-DD, Enter para vacío)",
+                    default="",
+                    validator=validar_fecha,
+                    allow_empty=not requerido,
+                )
+            elif campo == "url_oficial":
+                entrada = leer_entrada_opcional(
+                    f"  {campo} (URL o Enter para PENDIENTE)",
+                    default="",
+                    validator=validar_url,
+                    allow_empty=True,
+                )
+            else:
+                entrada = leer_entrada_opcional(
+                    f"  {campo} (Enter para vacío)",
+                    default="",
+                    allow_empty=not requerido,
+                )
 
-                    if campo == "url_oficial" and entrada == "":
-                        meta[campo] = VALOR_PENDIENTE
-                        break
-                    if entrada:
-                        meta[campo] = entrada
-                        break
+            if campo == "url_oficial" and not entrada:
+                meta[campo] = VALOR_PENDIENTE
+            elif entrada:
+                meta[campo] = entrada
+            else:
+                meta[campo] = ""
 
-        # Permitir cambiar nivel
+        # Permitir cambiar nivel; si no es válido, exigir uno nuevo.
         print(f"\n  Nivel actual: {meta.get('nivel')} — {NIVEL_ETIQUETAS.get(meta.get('nivel'), '')}")
+        nivel_valido = (
+            type(meta.get("nivel")) is int and 1 <= meta["nivel"] <= 5
+        )
         while True:
             entrada = leer_entrada("  Nuevo nivel (1-5, Enter para mantener)", default="")
             if not entrada:
-                break
+                if nivel_valido:
+                    break
+                print("  Debe indicar un nivel entre 1 y 5.")
+                continue
             try:
                 nuevo_nivel = int(entrada)
                 if 1 <= nuevo_nivel <= 5:
                     meta["nivel"] = nuevo_nivel
+                    nivel_valido = True
                     break
                 print("  El nivel debe estar entre 1 y 5.")
             except ValueError:
                 print("  Ingrese un número entero.")
 
-        # Permitir cambiar tipo
+        # Permitir cambiar tipo; si no es válido, exigir uno nuevo.
         print(f"  Tipo actual: {meta.get('tipo')}")
         print(f"  Tipos válidos: {', '.join(sorted(TIPOS_FUENTE))}")
         while True:
             entrada = leer_entrada("  Nuevo tipo (Enter para mantener)", default="")
             if not entrada:
-                break
+                if meta.get("tipo") in TIPOS_FUENTE:
+                    break
+                print("  Debe indicar un tipo válido.")
+                continue
             if entrada in TIPOS_FUENTE:
                 meta["tipo"] = entrada
                 break
             print("  Tipo no válido.")
+
+        errores = validar_metadatos(meta, doc_archivo)
+        if errores:
+            print("\n  No se puede confirmar este archivo:")
+            for error in errores:
+                print(f"    - {error}")
+            print(f"  [NO] Sin cambios: {archivo_meta.name}")
+            continue
 
         # Pregunta final de confirmación
         print()

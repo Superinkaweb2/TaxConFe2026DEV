@@ -51,19 +51,35 @@ TIPOS_FUENTE = {
     "casacion",
     "boletin",
 }
-CAMPOS_OBLIGATORIOS = (
+CAMPOS_OBLIGATORIOS = ("nivel", "tipo", "titulo")
+CAMPOS_OPCIONALES = (
+    "url_oficial",
+    "archivo",
+    "numero",
+    "emisor",
+    "sigla",
+    "fecha_publicacion",
+    "vigente_desde",
+    "vigente_hasta",
+    "tema",
+    "postura",
+)
+ORDEN_CAMPOS = [
     "nivel",
     "tipo",
     "titulo",
+    "url_oficial",
+    "archivo",
     "numero",
     "emisor",
+    "sigla",
     "fecha_publicacion",
     "vigente_desde",
-    "url_oficial",
-    "es_prueba",
-    "verificado",
-)
-ORDEN_CAMPOS = list(CAMPOS_OBLIGATORIOS) + ["sigla", "tema", "postura", "nota"]
+    "vigente_hasta",
+    "tema",
+    "postura",
+    "nota",
+]
 
 RE_INFORME = re.compile(
     r"\bInformes?\s+(?:N(?:[.°º]|ro\.?)?\s*)?"
@@ -161,6 +177,7 @@ class Reporte:
     listos: list[Resultado] = field(default_factory=list)
     completos: list[Resultado] = field(default_factory=list)
     pendientes: list[Resultado] = field(default_factory=list)
+    fichas: list[Resultado] = field(default_factory=list)
 
 
 class Limitador:
@@ -363,7 +380,7 @@ def _inferir_emisor(host: str) -> str:
         return "El Peruano"
     if host == "gob.pe" or host.endswith(".gob.pe"):
         return "Estado peruano"
-    return VALOR_PENDIENTE
+    return ""
 
 
 def _clasificar(titulo: str, host: str) -> tuple[str, int, str]:
@@ -421,13 +438,13 @@ def _inferir_numero(titulo: str) -> tuple[str, str]:
     if len(rs) == 1:
         return f"RS {rs[0]}", ""
     if len(rs) > 1:
-        return VALOR_PENDIENTE, "el título cita más de una RS; confirmar cuál corresponde al archivo."
+        return "", "el título cita más de una RS; confirmar cuál corresponde al archivo."
 
     ds = RE_DS.findall(titulo)
     if len(ds) == 1:
         return f"D.S. {ds[0]}", ""
     if len(ds) > 1:
-        return VALOR_PENDIENTE, "el título cita más de un D.S.; confirmar cuál corresponde al archivo."
+        return "", "el título cita más de un D.S.; confirmar cuál corresponde al archivo."
 
     dleg = RE_DLEG.findall(titulo)
     if len(dleg) == 1:
@@ -440,7 +457,7 @@ def _inferir_numero(titulo: str) -> tuple[str, str]:
     if len(decision) == 1:
         return f"Decisión {decision[0]}", ""
 
-    return VALOR_PENDIENTE, ""
+    return "", ""
 
 
 def _inferir_fecha(titulo: str) -> str:
@@ -462,11 +479,11 @@ def _inferir_fecha(titulo: str) -> str:
             continue
     if len(fechas) == 1:
         return next(iter(fechas))
-    return VALOR_PENDIENTE
+    return ""
 
 
 def _inferir_sigla(numero: str) -> str:
-    if numero == VALOR_PENDIENTE:
+    if not numero:
         return ""
     for patron in (
         r"Informes?\s+\d{1,6}-\d{4}",
@@ -492,11 +509,11 @@ def inferir_metadata(titulo: str, url: str) -> tuple[dict[str, Any], list[str]]:
     notas = [texto for texto in (nota, nota_numero) if texto]
 
     t = _sin_acentos(titulo).casefold()
-    if "tuo" in t and numero != VALOR_PENDIENTE:
+    if "tuo" in t and numero:
         notas.append(
             "el título indica TUO; el número del TUO no figura en el título."
         )
-    if fecha != VALOR_PENDIENTE and "el peruano" in t:
+    if fecha and "el peruano" in t:
         notas.append("fecha de El Peruano tomada del título; vigencia por confirmar.")
 
     metadata: dict[str, Any] = {
@@ -507,7 +524,7 @@ def inferir_metadata(titulo: str, url: str) -> tuple[dict[str, Any], list[str]]:
         "emisor": _inferir_emisor(host),
         "sigla": sigla,
         "fecha_publicacion": fecha,
-        "vigente_desde": VALOR_PENDIENTE,
+        "vigente_desde": "",
         "vigente_hasta": "",
         "url_oficial": url,
         "tema": "",
@@ -520,27 +537,39 @@ def inferir_metadata(titulo: str, url: str) -> tuple[dict[str, Any], list[str]]:
     return metadata, campos_pendientes(metadata)
 
 
-def _contiene_marcador(valor: Any) -> bool:
+def _contiene_completar(valor: Any) -> bool:
     if isinstance(valor, str):
-        mayusculas = valor.upper()
-        return VALOR_PENDIENTE in mayusculas or VALOR_COMPLETAR in mayusculas
+        return VALOR_COMPLETAR in valor
     if isinstance(valor, dict):
-        return any(_contiene_marcador(v) for v in valor.values())
+        return any(_contiene_completar(v) for v in valor.values())
     if isinstance(valor, (list, tuple)):
-        return any(_contiene_marcador(v) for v in valor)
+        return any(_contiene_completar(v) for v in valor)
     return False
 
 
-def campos_pendientes(meta: dict[str, Any]) -> list[str]:
-    """Campos que impiden confirmar el lote; no incluye `verificado: false`."""
+def _es_pendiente(valor: Any) -> bool:
+    return isinstance(valor, str) and valor.strip().upper() == VALOR_PENDIENTE
+
+
+def campos_pendientes(
+    meta: dict[str, Any], archivo_local: Path | None = None
+) -> list[str]:
+    """Campos que impiden confirmar el lote.
+
+    Solo titulo, tipo y nivel son obligatorios. Los demás son opcionales:
+    PENDIENTE en un opcional no bloquea, pero COMPLETAR en cualquier campo sí.
+    La fuente necesita URL oficial, archivo declarado o documento local.
+    """
     pendientes: set[str] = set()
 
-    for campo in CAMPOS_OBLIGATORIOS:
-        valor = meta.get(campo)
-        if valor is None or valor == "":
-            pendientes.add(campo)
-        elif _contiene_marcador(valor):
-            pendientes.add(campo)
+    titulo = meta.get("titulo")
+    if (
+        not isinstance(titulo, str)
+        or not titulo.strip()
+        or _es_pendiente(titulo)
+        or _contiene_completar(titulo)
+    ):
+        pendientes.add("titulo")
 
     nivel = meta.get("nivel")
     if type(nivel) is not int or not 1 <= nivel <= 5:
@@ -552,40 +581,45 @@ def campos_pendientes(meta: dict[str, Any]) -> list[str]:
     if not isinstance(meta.get("verificado"), bool):
         pendientes.add("verificado")
 
+    url = meta.get("url_oficial")
+    url_texto = url.strip() if isinstance(url, str) else ""
+    url_valida = bool(url_texto) and not _es_pendiente(url_texto)
+    archivo_meta = meta.get("archivo")
+    archivo_texto = archivo_meta.strip() if isinstance(archivo_meta, str) else ""
+    archivo_valido = bool(archivo_texto) and not _es_pendiente(archivo_texto)
+    archivo_existe = archivo_local is not None and archivo_local.exists()
+    if not (url_valida or archivo_valido or archivo_existe):
+        pendientes.add("url_oficial")
+    elif url_valida and not url_texto.startswith(("http://", "https://")):
+        pendientes.add("url_oficial")
+
+    for campo in ("numero", "emisor", "sigla", "tema", "postura", "archivo"):
+        valor = meta.get(campo)
+        if valor is None or valor == "":
+            continue
+        if not isinstance(valor, str) or _contiene_completar(valor):
+            pendientes.add(campo)
+
     for campo in ("fecha_publicacion", "vigente_desde", "vigente_hasta"):
         valor = meta.get(campo)
-        if valor in (None, ""):
-            if campo != "vigente_hasta":
-                pendientes.add(campo)
+        if valor is None or valor == "":
             continue
         if isinstance(valor, date):
             continue
-        if isinstance(valor, str):
-            if _contiene_marcador(valor):
-                pendientes.add(campo)
-                continue
-            try:
-                date.fromisoformat(valor)
-            except ValueError:
-                pendientes.add(campo)
+        if not isinstance(valor, str):
+            pendientes.add(campo)
             continue
-        pendientes.add(campo)
-
-    for campo in ("titulo", "numero", "emisor", "url_oficial"):
-        valor = meta.get(campo)
-        if not isinstance(valor, str) or not valor.strip():
+        if _es_pendiente(valor):
+            continue
+        if _contiene_completar(valor):
+            pendientes.add(campo)
+            continue
+        try:
+            date.fromisoformat(valor)
+        except ValueError:
             pendientes.add(campo)
 
-    url = meta.get("url_oficial")
-    if isinstance(url, str) and not _contiene_marcador(url):
-        if not (url.startswith("http://") or url.startswith("https://")):
-            pendientes.add("url_oficial")
-
-    for campo in ("sigla", "tema", "postura"):
-        valor = meta.get(campo)
-        if valor is not None and not isinstance(valor, str):
-            pendientes.add(campo)
-    if _contiene_marcador(meta.get("nota")):
+    if _contiene_completar(meta.get("nota")):
         pendientes.add("nota")
 
     return [campo for campo in ORDEN_CAMPOS if campo in pendientes]
@@ -622,11 +656,15 @@ def generar_meta_yaml(meta: dict[str, Any]) -> str:
         f"vigente_desde: {_yaml_valor(meta.get('vigente_desde'))}",
         "vigente_hasta:",
         f"url_oficial: {_yaml_valor(meta.get('url_oficial'))}",
+    ]
+    if meta.get("archivo"):
+        lineas.append(f"archivo: {_yaml_texto(str(meta['archivo']))}")
+    lineas.extend([
         "tema:",
         "postura:",
         f"es_prueba: {_yaml_valor(meta.get('es_prueba'))}",
         f"verificado: {_yaml_valor(meta.get('verificado'))}",
-    ]
+    ])
     nota = meta.get("nota")
     if nota:
         lineas.append(f"nota: {_yaml_texto(str(nota))}")
@@ -1202,6 +1240,156 @@ def ejecutar_importacion(
     return reporte
 
 
+def _titulo_desde_nombre(archivo: Path) -> str:
+    titulo = re.sub(r"[_-]+", " ", archivo.stem)
+    titulo = re.sub(r"\s+", " ", titulo).strip()
+    if not titulo:
+        titulo = archivo.stem
+    return titulo[:1].upper() + titulo[1:]
+
+
+def registrar_locales(
+    corpus: Path,
+    reporte_path: Path | None = None,
+    *,
+    salida: Callable[[str], None] = print,
+) -> Reporte:
+    """Crea una ficha .meta.yaml para cada PDF local sin metadatos.
+
+    No adivina nivel, tipo ni fechas: solo usa el nombre del archivo como
+    título provisional y deja el resto en PENDIENTE para revisión humana.
+    """
+    reporte = Reporte(modo="registro local", excel=corpus)
+    if not corpus.is_dir():
+        reporte.fallidos.append(
+            Resultado(
+                estado="fallido",
+                titulo="Corpus",
+                url=str(corpus),
+                motivo="la carpeta del corpus no existe.",
+            )
+        )
+        _escribir_reporte_local(reporte_path, reporte)
+        imprimir_fallidos(reporte.fallidos)
+        return reporte
+
+    pdfs = sorted(
+        pdf
+        for pdf in corpus.rglob("*.pdf")
+        if pdf.is_file() and "no_usar" not in pdf.parts
+    )
+    for pdf in pdfs:
+        meta_path = pdf.with_suffix(".meta.yaml")
+        alternativo = pdf.with_suffix(pdf.suffix + ".meta.yaml")
+        if meta_path.exists() or alternativo.exists():
+            existente = meta_path if meta_path.exists() else alternativo
+            reporte.duplicados.append(
+                Resultado(
+                    estado="ya registrado",
+                    titulo=_titulo_desde_nombre(pdf),
+                    url="",
+                    archivo=str(existente),
+                )
+            )
+            continue
+        try:
+            relativo = pdf.relative_to(corpus).as_posix()
+        except ValueError:
+            relativo = pdf.name
+        titulo = _titulo_desde_nombre(pdf)
+        meta: dict[str, Any] = {
+            "nivel": VALOR_PENDIENTE,
+            "tipo": VALOR_PENDIENTE,
+            "titulo": titulo,
+            "numero": VALOR_PENDIENTE,
+            "emisor": VALOR_PENDIENTE,
+            "sigla": "",
+            "fecha_publicacion": VALOR_PENDIENTE,
+            "vigente_desde": VALOR_PENDIENTE,
+            "vigente_hasta": "",
+            "url_oficial": VALOR_PENDIENTE,
+            "archivo": relativo,
+            "tema": "",
+            "postura": "",
+            "es_prueba": False,
+            "verificado": False,
+            "nota": (
+                "ficha creada automáticamente desde el nombre del archivo; "
+                "completar nivel, tipo y datos de la fuente."
+            ),
+        }
+        try:
+            meta_path.write_text(generar_meta_yaml(meta), encoding="utf-8")
+        except OSError as exc:
+            reporte.fallidos.append(
+                Resultado(
+                    estado="fallido",
+                    titulo=titulo,
+                    url=str(pdf),
+                    motivo=f"no se pudo escribir {meta_path.name}: {exc}",
+                )
+            )
+            continue
+        resultado = Resultado(
+            estado="ficha creada",
+            titulo=titulo,
+            url="",
+            archivo=str(meta_path),
+            nivel=VALOR_PENDIENTE,
+            tipo=VALOR_PENDIENTE,
+            pendientes=campos_pendientes(meta, pdf),
+        )
+        reporte.fichas.append(resultado)
+        reporte.pendientes.append(resultado)
+
+    _escribir_reporte_local(reporte_path, reporte)
+    salida(f"PDFs revisados: {len(pdfs)}")
+    salida(f"Fichas creadas: {len(reporte.fichas)}")
+    salida(f"Ya registrados: {len(reporte.duplicados)}")
+    salida(f"Fallidos: {len(reporte.fallidos)}")
+    if reporte.fichas:
+        imprimir_tabla(reporte.fichas)
+    imprimir_fallidos(reporte.fallidos)
+    return reporte
+
+
+def _escribir_reporte_local(ruta: Path | None, reporte: Reporte) -> None:
+    if ruta is None:
+        return
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    lineas = [
+        "Registro de fuentes locales",
+        f"Fecha: {datetime.now().isoformat(timespec='seconds')}",
+        f"Corpus: {reporte.excel}",
+        "",
+        f"Fichas creadas: {len(reporte.fichas)}",
+        f"Ya registrados: {len(reporte.duplicados)}",
+        f"Fallidos: {len(reporte.fallidos)}",
+        "",
+        "## Fichas creadas",
+    ]
+    if reporte.fichas:
+        lineas.extend(_linea_item(item) for item in reporte.fichas)
+    else:
+        lineas.append("_Ninguna._")
+    lineas.extend(["", "## Ya registrados"])
+    if reporte.duplicados:
+        lineas.extend(
+            f"- {item.archivo} | {item.titulo}" for item in reporte.duplicados
+        )
+    else:
+        lineas.append("_Ninguno._")
+    lineas.extend(["", "## Fallidos"])
+    if reporte.fallidos:
+        lineas.extend(
+            f"- {item.titulo} | {item.url or '(sin URL)'} | {item.motivo}"
+            for item in reporte.fallidos
+        )
+    else:
+        lineas.append("_Ninguno._")
+    ruta.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+
+
 def _linea_item(item: Resultado) -> str:
     pendientes = ", ".join(item.pendientes) if item.pendientes else "ninguno"
     return (
@@ -1209,6 +1397,11 @@ def _linea_item(item: Resultado) -> str:
         f"nivel {item.nivel or '-'} | {item.tipo or '-'} | "
         f"número {item.numero or '-'} | pendientes: {pendientes}"
     )
+
+
+def _celda_tabla(valor: Any) -> str:
+    texto = str(valor).replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+    return texto.strip()
 
 
 def escribir_reporte(ruta: Path, reporte: Reporte) -> None:
@@ -1265,11 +1458,18 @@ def escribir_reporte(ruta: Path, reporte: Reporte) -> None:
         reporte.fuera_lista,
         lambda item: f"- {item.titulo} | {item.url} | {item.motivo}",
     )
-    seccion(
-        "Fallidos",
-        reporte.fallidos,
-        lambda item: f"- {item.titulo} | {item.url} | {item.motivo}",
-    )
+    lineas.append("## Fallidos")
+    if reporte.fallidos:
+        lineas.append("| # | Título | URL | Motivo |")
+        lineas.append("|---|---|---|---|")
+        for indice, item in enumerate(reporte.fallidos, 1):
+            lineas.append(
+                f"| {indice} | {_celda_tabla(item.titulo)} | "
+                f"{_celda_tabla(item.url)} | {_celda_tabla(item.motivo)} |"
+            )
+    else:
+        lineas.append("_Ninguno._")
+    lineas.append("")
     seccion("Con meta completo", reporte.completos, _linea_item)
     seccion("Con pendientes", reporte.pendientes, _linea_item)
 
@@ -1308,6 +1508,20 @@ def imprimir_tabla(resultados: list[Resultado]) -> None:
             f"{indice:>3}  {_recortar(item.estado, 14):14}  "
             f"{_recortar(item.nivel, 5):>5}  {_recortar(item.tipo, 15):15}  "
             f"{_recortar(item.titulo, 50):50}  {_recortar(pendientes, 60)}"
+        )
+
+
+def imprimir_fallidos(resultados: list[Resultado]) -> None:
+    if not resultados:
+        return
+    print("")
+    print("Fallidos:")
+    print(f"{'#':>3}  {'TÍTULO':45}  {'URL':55}  MOTIVO")
+    for indice, item in enumerate(resultados, start=1):
+        print(
+            f"{indice:>3}  {_recortar(item.titulo, 45):45}  "
+            f"{_recortar(item.url or '(sin URL)', 55):55}  "
+            f"{_recortar(item.motivo, 80)}"
         )
 
 
@@ -1454,6 +1668,14 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--registrar-locales",
+        action="store_true",
+        help=(
+            "Crea fichas .meta.yaml para los PDF de --corpus que aún no tienen "
+            "metadatos; no descarga ni verifica nada."
+        ),
+    )
+    parser.add_argument(
         "--sitios",
         type=Path,
         default=SITIOS_POR_DEFECTO,
@@ -1473,8 +1695,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if args.dry_run and args.confirmar_lote:
-        parser.error("--dry-run y --confirmar-lote no se pueden usar juntos.")
+    if sum(
+        bool(valor)
+        for valor in (args.dry_run, args.confirmar_lote, args.registrar_locales)
+    ) > 1:
+        parser.error(
+            "--dry-run, --confirmar-lote y --registrar-locales no se pueden usar juntos."
+        )
 
     excel = _resolver_ruta(args.excel)
     sitios = _resolver_ruta(args.sitios)
@@ -1482,6 +1709,10 @@ def main(argv: list[str] | None = None) -> int:
     reporte_path = _resolver_ruta(args.reporte)
 
     try:
+        if args.registrar_locales:
+            registrar_locales(corpus, reporte_path)
+            print(f"Informe: {reporte_path}")
+            return 0
         if args.confirmar_lote:
             return ejecutar_confirmacion(excel, corpus, reporte_path)
         reporte = ejecutar_importacion(
@@ -1499,6 +1730,7 @@ def main(argv: list[str] | None = None) -> int:
     imprimir_resumen(reporte)
     if args.dry_run:
         imprimir_tabla(reporte.todos)
+    imprimir_fallidos(reporte.fallidos)
     print(f"Informe: {reporte_path}")
     return 0
 

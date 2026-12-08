@@ -4,40 +4,47 @@ Cada documento `.txt`, `.md` o `.pdf` necesita un archivo de metadatos con el
 mismo nombre base: `documento.txt` usa `documento.meta.yaml`. También se admite
 `documento.txt.meta.yaml`. `LEEME.md` es solo esta guía y no se ingesta.
 
-**No se adivinan metadatos.** Sin archivo YAML, sin campos obligatorios o sin
-`verificado: true`, el documento se omite y se informa el motivo. La verificación
-debe hacerla una persona contra la fuente oficial y confirmarla por escrito; solo
-entonces un script (`confirmar_corpus.py` o `importar_fuentes.py --confirmar-lote`)
-pone `verificado: true`. El agente nunca lo pone. Los documentos de
-`corpus/prueba/` son ficticios: allí `verificado: true` solo certifica que sus
-metadatos de prueba son coherentes, no que tengan validez legal.
+**No se adivinan metadatos.** Sin archivo YAML, sin los campos obligatorios o sin
+`verificado: true`, el documento se omite y se informa el motivo. Son obligatorios
+`nivel`, `tipo`, `titulo`, `es_prueba` y `verificado`; el resto es opcional. Una
+fuente queda localizada por el propio documento del corpus, por `url_oficial` o
+por `archivo`. La verificación debe hacerla una persona contra la fuente oficial y
+confirmarla por escrito; solo entonces un script (`confirmar_corpus.py` o
+`importar_fuentes.py --confirmar-lote`) pone `verificado: true`. El agente nunca lo
+pone. Los documentos de `corpus/prueba/` son ficticios: allí `verificado: true` solo
+certifica que sus metadatos de prueba son coherentes, no que tengan validez legal.
 
 ## Plantilla comentada
 
 ```yaml
-# Nivel de autoridad, de 1 (mayor) a 5 (no citable).
+# Nivel de autoridad, de 1 (mayor) a 5 (no citable). Obligatorio.
 nivel: 1
 # Uno de: norma, informe_sunat, oficio, rtf_observancia, rtf, casacion, boletin.
+# Obligatorio.
 tipo: norma
-# Título literal revisado por una persona.
+# Título literal revisado por una persona. Obligatorio.
 titulo: ""
-# Identificador de la fuente; nunca se completa por suposición.
+# Opcionales: identificador, emisor y sigla de la fuente. No se inventan.
 numero: ""
 emisor: ""
 # Opcional; se antepone a las referencias de artículos.
 sigla: ""
-# Fechas en formato AAAA-MM-DD.
-fecha_publicacion: 2026-01-01
-vigente_desde: 2026-01-01
+# Fechas opcionales en formato AAAA-MM-DD. Vacío = vigente sin fecha comprobada.
+fecha_publicacion:
+vigente_desde:
 # Opcional. Déjalo vacío si no tiene fin de vigencia comprobado.
 vigente_hasta:
-url_oficial: "https://..."
+# Opcional si el PDF está en el corpus. Si existe, debe ser una URL http(s).
+url_oficial: ""
+# Opcional; ruta relativa al corpus para un documento local sin URL.
+archivo: ""
 # Opcionales; el mismo tema y posturas distintas permiten detectar conflicto.
 tema: ""
 postura: ""
 # true únicamente para documentos ficticios claramente marcados como prueba.
+# Obligatorio.
 es_prueba: false
-# La ingesta exige exactamente true tras la revisión humana.
+# La ingesta exige exactamente true tras la revisión humana. Obligatorio.
 # Solo scripts/confirmar_corpus.py o scripts/importar_fuentes.py --confirmar-lote
 # pueden poner verificado: true, tras una respuesta humana escrita.
 verificado: false
@@ -48,6 +55,16 @@ Para crear una plantilla sin verificar junto a un documento:
 ```powershell
 backend\.venv\Scripts\python.exe backend\scripts\plantilla_meta.py corpus\documento.txt
 ```
+
+Para crear fichas provisionales de los PDF locales que aún no tienen metadatos:
+
+```powershell
+backend\.venv\Scripts\python.exe backend\scripts\importar_fuentes.py --registrar-locales --corpus corpus\oficial
+```
+
+Solo usa el nombre del archivo como título provisional; deja `nivel`, `tipo` y
+los demás datos en `PENDIENTE` o vacíos para que una persona los complete. No
+verifica nada ni pone `verificado: true`.
 
 ## Significado de los niveles
 
