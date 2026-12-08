@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 from pypdf import PdfReader
@@ -89,14 +89,24 @@ class ReporteIngesta:
         self.fuentes_omitidas += 1
         self.chunks_omitidos += chunks
         self.detalles.append(
-            {"archivo": str(archivo), "estado": "omitida", "motivo": motivo}
+            {
+                "archivo": str(archivo),
+                "estado": "omitida",
+                "motivo": motivo,
+                "chunks": str(chunks),
+            }
         )
 
     def fallar(self, archivo: Path, motivo: str, chunks: int = 0) -> None:
         self.fuentes_fallidas += 1
         self.chunks_fallidos += chunks
         self.detalles.append(
-            {"archivo": str(archivo), "estado": "fallida", "motivo": motivo}
+            {
+                "archivo": str(archivo),
+                "estado": "fallida",
+                "motivo": motivo,
+                "chunks": str(chunks),
+            }
         )
 
 
@@ -562,8 +572,9 @@ async def ingestar_corpus(
     ruta: Path,
     conn: AsyncConnection,
     embedding_provider: EmbeddingProvider,
+    progreso: Callable[[int, int, dict[str, str]], None] | None = None,
 ) -> ReporteIngesta:
-    """Ingesta cada documento en su propia transacción y continúa tras errores."""
+    """Ingesta por fuente, continúa tras errores y opcionalmente informa progreso."""
     reporte = ReporteIngesta()
     archivos = sorted(
         archivo
@@ -573,7 +584,12 @@ async def ingestar_corpus(
         and archivo.name != "LEEME.md"
         and "no_usar" not in archivo.parts
     )
-    for archivo in archivos:
+    total = len(archivos)
+    for numero, archivo in enumerate(archivos, 1):
+        def notificar() -> None:
+            if progreso is not None:
+                progreso(numero, total, reporte.detalles[-1])
+
         try:
             metadata = cargar_metadata(archivo)
             contenido = extraer_texto(archivo)
@@ -583,6 +599,7 @@ async def ingestar_corpus(
             sha256 = hashlib.sha256(archivo.read_bytes()).hexdigest()
         except (OSError, ValueError, MetadataInvalida) as exc:
             reporte.omitir(archivo, str(exc))
+            notificar()
             continue
 
         try:
@@ -672,6 +689,7 @@ async def ingestar_corpus(
                                 "archivo": str(archivo),
                                 "estado": "metadatos_actualizados",
                                 "motivo": "Campos cambiados en .meta.yaml.",
+                                "chunks": "0",
                             }
                         )
                     else:
@@ -686,6 +704,7 @@ async def ingestar_corpus(
                             ).scalar_one()
                         )
                         reporte.omitir(archivo, "Ya estaba ingestada (sha256).", omitidos)
+                    notificar()
                     continue
 
                 embeddings = await embedding_provider.embed([chunk.texto for chunk in chunks])
@@ -759,8 +778,10 @@ async def ingestar_corpus(
                     "archivo": str(archivo),
                     "estado": "ingestada",
                     "motivo": f"{len(chunks)} chunks.",
+                    "chunks": str(len(chunks)),
                 }
             )
         except Exception as exc:
             reporte.fallar(archivo, str(exc), len(chunks))
+        notificar()
     return reporte
