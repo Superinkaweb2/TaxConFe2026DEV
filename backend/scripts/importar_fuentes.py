@@ -39,6 +39,17 @@ USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/124.0.0.0 Safari/537.36"
 )
+ACCEPT_NAVEGADOR = (
+    "text/html,application/xhtml+xml,application/xml;q=0.9,"
+    "image/avif,image/webp,image/apng,*/*;q=0.8"
+)
+ACCEPT_LANGUAGE = "es-PE,es;q=0.9,en;q=0.8"
+TIMEOUT_NAVEGADOR_MS = 60_000
+INSTALACION_PLAYWRIGHT = (
+    "Playwright no está instalado. Desde backend, instala la dependencia opcional "
+    "con: python -m pip install -e \".[fuentes]\". No descargues navegadores: "
+    "el importador usa el Edge instalado (channel=msedge)."
+)
 
 VALOR_PENDIENTE = "PENDIENTE"
 VALOR_COMPLETAR = "COMPLETAR"
@@ -163,6 +174,13 @@ class Resultado:
     tipo: str = ""
     numero: str = ""
     pendientes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ContenidoNavegador:
+    extension: str
+    datos: bytes
+    url_final: str
 
 
 @dataclass
@@ -937,17 +955,77 @@ def _stems_existentes(corpus: Path) -> set[str]:
     return usados
 
 
+def _archivo_de_meta(meta_path: Path, corpus: Path) -> Path | None:
+    """Localiza el documento asociado a una ficha, si realmente existe."""
+    candidatos: list[Path] = []
+    try:
+        meta = yaml.safe_load(meta_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        meta = None
+    if isinstance(meta, dict):
+        declarado = meta.get("archivo")
+        if isinstance(declarado, str) and declarado.strip():
+            if declarado.strip().upper() != VALOR_PENDIENTE:
+                ruta = Path(declarado.strip())
+                if ruta.is_absolute():
+                    candidatos.append(ruta)
+                else:
+                    candidatos.extend((meta_path.parent / ruta, corpus / ruta))
+    base = meta_path.name[: -len(".meta.yaml")]
+    candidatos.extend(
+        meta_path.with_name(base + extension)
+        for extension in (".pdf", ".md", ".txt")
+    )
+    for candidato in candidatos:
+        if candidato.is_file():
+            return candidato
+    return None
+
+
+def debe_reintentar_fuente(meta_path: Path | None, corpus: Path) -> bool:
+    """Solo se recuperan las fuentes que todavía no tienen documento local."""
+    return meta_path is None or _archivo_de_meta(meta_path, corpus) is None
+
+
+def debe_usar_playwright(
+    status_code: int, dominio_es_permitido: bool, archivo_existe: bool
+) -> bool:
+    """El navegador es el último recurso para un 403 permitido y sin archivo."""
+    return status_code == 403 and dominio_es_permitido and not archivo_existe
+
+
+def raiz_dominio(url: str) -> str:
+    partes = urlsplit(url)
+    return urlunsplit((partes.scheme, partes.netloc, "/", "", ""))
+
+
+def cabeceras_navegador(url: str) -> dict[str, str]:
+    """Cabeceras de navegación completas para reintentar un HTTP 403."""
+    return {
+        "User-Agent": USER_AGENT,
+        "Accept": ACCEPT_NAVEGADOR,
+        "Accept-Language": ACCEPT_LANGUAGE,
+        "Referer": raiz_dominio(url),
+        "Upgrade-Insecure-Requests": "1",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-User": "?1",
+    }
+
+
 def descargar(
     url: str,
     cliente: httpx.Client,
     limitador: Limitador,
     max_reintentos: int = 2,
+    headers: dict[str, str] | None = None,
 ) -> httpx.Response:
     ultimo_error: Exception | None = None
     for intento in range(max_reintentos + 1):
         limitador.esperar()
         try:
-            respuesta = cliente.get(url)
+            respuesta = cliente.get(url, headers=headers)
         except httpx.HTTPError as exc:
             ultimo_error = exc
             if intento < max_reintentos:
@@ -960,6 +1038,164 @@ def descargar(
             continue
         return respuesta
     raise ErrorImportacion(str(ultimo_error) if ultimo_error else "error de descarga")
+
+
+def reintentar_403(
+    url: str, cliente: httpx.Client, limitador: Limitador
+) -> httpx.Response:
+    """Toma cookies en la portada y repite la URL como un navegador."""
+    headers = cabeceras_navegador(url)
+    try:
+        descargar(
+            raiz_dominio(url),
+            cliente,
+            limitador,
+            max_reintentos=0,
+            headers=headers,
+        )
+    except ErrorImportacion:
+        # La URL original aún puede responder aunque la portada falle.
+        pass
+    return descargar(
+        url, cliente, limitador, max_reintentos=0, headers=headers
+    )
+
+
+class DescargadorPlaywright:
+    """Último recurso para 403: un solo Edge headless, sin descargar browsers."""
+
+    def __init__(self) -> None:
+        self._gestor: Any = None
+        self._navegador: Any = None
+        self._contexto: Any = None
+        self._error: str | None = None
+
+    @staticmethod
+    def _cargar_sync_playwright() -> Any:
+        from playwright.sync_api import sync_playwright
+
+        return sync_playwright
+
+    def _iniciar(self) -> None:
+        if self._contexto is not None:
+            return
+        if self._error is not None:
+            raise ErrorImportacion(self._error)
+        try:
+            sync_playwright = self._cargar_sync_playwright()
+        except ImportError as exc:
+            self._error = INSTALACION_PLAYWRIGHT
+            raise ErrorImportacion(self._error) from exc
+        try:
+            self._gestor = sync_playwright().start()
+            self._navegador = self._gestor.chromium.launch(
+                channel="msedge", headless=True
+            )
+            self._contexto = self._navegador.new_context(
+                accept_downloads=True,
+                locale="es-PE",
+                user_agent=USER_AGENT,
+                extra_http_headers={
+                    "Accept": ACCEPT_NAVEGADOR,
+                    "Accept-Language": ACCEPT_LANGUAGE,
+                },
+            )
+        except Exception as exc:
+            self.close()
+            self._error = f"no se pudo iniciar Edge con Playwright: {exc}"
+            raise ErrorImportacion(self._error) from exc
+
+    def descargar(self, url: str, titulo: str) -> ContenidoNavegador:
+        """Abre una sola página y devuelve el PDF o su texto visible."""
+        self._iniciar()
+        pagina = None
+        descargas: list[Any] = []
+        try:
+            pagina = self._contexto.new_page()
+            pagina.set_default_timeout(TIMEOUT_NAVEGADOR_MS)
+            pagina.on("download", lambda descarga: descargas.append(descarga))
+            respuesta = None
+            try:
+                respuesta = pagina.goto(
+                    url,
+                    referer=raiz_dominio(url),
+                    wait_until="domcontentloaded",
+                    timeout=TIMEOUT_NAVEGADOR_MS,
+                )
+            except Exception as exc:
+                # Chromium/Edge aborta la navegación cuando inicia una descarga.
+                if not descargas:
+                    raise ErrorImportacion(
+                        f"Playwright no pudo abrir la URL: {exc}"
+                    ) from exc
+
+            if descargas:
+                descarga = descargas[0]
+                fallo = descarga.failure()
+                if fallo:
+                    raise ErrorImportacion(f"la descarga con Edge falló: {fallo}")
+                datos = Path(descarga.path()).read_bytes()
+                extraer_texto_pdf(datos)
+                return ContenidoNavegador(".pdf", datos, descarga.url)
+
+            url_final = respuesta.url if respuesta is not None else pagina.url
+            if respuesta is not None:
+                if respuesta.status == 403:
+                    raise ErrorImportacion(
+                        "Playwright también recibió bloqueado (HTTP 403)."
+                    )
+                if not 200 <= respuesta.status < 300:
+                    raise ErrorImportacion(
+                        f"Playwright recibió HTTP {respuesta.status}."
+                    )
+                tipo = (
+                    (respuesta.headers.get("content-type") or "")
+                    .split(";")[0]
+                    .strip()
+                    .lower()
+                )
+                if tipo == "application/pdf":
+                    datos = respuesta.body()
+                    extraer_texto_pdf(datos)
+                    return ContenidoNavegador(".pdf", datos, url_final)
+
+            texto = pagina.locator("body").inner_text(
+                timeout=TIMEOUT_NAVEGADOR_MS
+            ).strip()
+            if not texto:
+                raise ErrorContenido(
+                    "La página abierta con Playwright no contiene texto visible."
+                )
+            datos = f"# {titulo}\n\n{texto}\n".encode("utf-8")
+            return ContenidoNavegador(".md", datos, url_final)
+        except ErrorImportacion:
+            raise
+        except Exception as exc:
+            raise ErrorImportacion(
+                f"error de Playwright ({type(exc).__name__}): {exc}"
+            ) from exc
+        finally:
+            if pagina is not None:
+                try:
+                    pagina.close()
+                except Exception:
+                    pass
+
+    def close(self) -> None:
+        """Cierra contexto, navegador y driver; es seguro llamarlo más de una vez."""
+        for objeto, metodo in (
+            (self._contexto, "close"),
+            (self._navegador, "close"),
+            (self._gestor, "stop"),
+        ):
+            if objeto is not None:
+                try:
+                    getattr(objeto, metodo)()
+                except Exception:
+                    pass
+        self._contexto = None
+        self._navegador = None
+        self._gestor = None
 
 
 def _motivo_http(respuesta: httpx.Response) -> str:
@@ -1007,8 +1243,9 @@ def ejecutar_importacion(
     cliente: httpx.Client | None = None,
     limitador: Limitador | None = None,
     progreso: Callable[[str], None] | None = None,
+    navegador: DescargadorPlaywright | None = None,
 ) -> Reporte:
-    """Lee el Excel, descarga lo permitido y escribe metadatos sin verificar."""
+    """Recupera solo fuentes sin archivo y escribe metadatos sin verificar."""
     dominios = cargar_dominios(sitios)
     filas = leer_fuentes(excel)
     reporte = Reporte(modo="dry-run" if dry_run else "descarga real", excel=excel)
@@ -1031,6 +1268,8 @@ def ejecutar_importacion(
             },
         )
         cliente_propio = True
+    if not dry_run and navegador is None:
+        navegador = DescargadorPlaywright()
     limitador = limitador or Limitador(1.0)
 
     def anotar(resultado: Resultado) -> None:
@@ -1114,12 +1353,13 @@ def ejecutar_importacion(
 
             if dry_run:
                 existente = urls_existentes.get(clave)
-                if existente is not None:
+                if not debe_reintentar_fuente(existente, corpus):
+                    archivo_existente = _archivo_de_meta(existente, corpus)
                     resultado = _resultado_desde_fuente(
                         fuente,
                         "duplicado",
                         motivo=f"URL ya importada en {existente.name}.",
-                        archivo=str(existente),
+                        archivo=str(archivo_existente or existente),
                     )
                     reporte.duplicados.append(resultado)
                     anotar(resultado)
@@ -1138,19 +1378,23 @@ def ejecutar_importacion(
                 continue
 
             existente = urls_existentes.get(clave)
-            if existente is not None:
+            if not debe_reintentar_fuente(existente, corpus):
+                archivo_existente = _archivo_de_meta(existente, corpus)
                 resultado = _resultado_desde_fuente(
                     fuente,
                     "duplicado",
                     motivo=f"URL ya importada en {existente.name}.",
-                    archivo=str(existente),
+                    archivo=str(archivo_existente or existente),
                 )
                 reporte.duplicados.append(resultado)
                 anotar(resultado)
                 continue
 
+            contenido_navegador: ContenidoNavegador | None = None
             try:
                 respuesta = descargar(fuente.url, cliente, limitador)
+                if respuesta.status_code == 403:
+                    respuesta = reintentar_403(fuente.url, cliente, limitador)
             except ErrorImportacion as exc:
                 resultado = _resultado_desde_fuente(
                     fuente, "fallido", motivo=str(exc)
@@ -1159,15 +1403,40 @@ def ejecutar_importacion(
                 anotar(resultado)
                 continue
 
-            if not 200 <= respuesta.status_code < 300:
-                resultado = _resultado_desde_fuente(
-                    fuente, "fallido", motivo=_motivo_http(respuesta)
-                )
-                reporte.fallidos.append(resultado)
-                anotar(resultado)
-                continue
+            if debe_usar_playwright(
+                respuesta.status_code,
+                fuente.permitida,
+                archivo_existe=False,
+            ):
+                try:
+                    contenido_navegador = navegador.descargar(
+                        fuente.url, fuente.titulo
+                    )
+                except ErrorImportacion as exc:
+                    resultado = _resultado_desde_fuente(
+                        fuente,
+                        "fallido",
+                        motivo=(
+                            f"{_motivo_http(respuesta)} tras el reintento; {exc}"
+                        ),
+                    )
+                    reporte.fallidos.append(resultado)
+                    anotar(resultado)
+                    continue
 
-            host_final = respuesta.url.host
+            if contenido_navegador is None:
+                if not 200 <= respuesta.status_code < 300:
+                    resultado = _resultado_desde_fuente(
+                        fuente, "fallido", motivo=_motivo_http(respuesta)
+                    )
+                    reporte.fallidos.append(resultado)
+                    anotar(resultado)
+                    continue
+                url_final = str(respuesta.url)
+            else:
+                url_final = contenido_navegador.url_final
+
+            host_final = urlsplit(url_final).hostname
             if host_final and not dominio_permitido(host_final, dominios):
                 resultado = _resultado_desde_fuente(
                     fuente,
@@ -1178,17 +1447,21 @@ def ejecutar_importacion(
                 anotar(resultado)
                 continue
 
-            try:
-                extension, datos = procesar_respuesta(
-                    respuesta, fuente.url, fuente.titulo
-                )
-            except ErrorContenido as exc:
-                resultado = _resultado_desde_fuente(
-                    fuente, "fallido", motivo=str(exc)
-                )
-                reporte.fallidos.append(resultado)
-                anotar(resultado)
-                continue
+            if contenido_navegador is not None:
+                extension = contenido_navegador.extension
+                datos = contenido_navegador.datos
+            else:
+                try:
+                    extension, datos = procesar_respuesta(
+                        respuesta, fuente.url, fuente.titulo
+                    )
+                except ErrorContenido as exc:
+                    resultado = _resultado_desde_fuente(
+                        fuente, "fallido", motivo=str(exc)
+                    )
+                    reporte.fallidos.append(resultado)
+                    anotar(resultado)
+                    continue
 
             sha = hashlib.sha256(datos).hexdigest()
             existente_sha = shas_existentes.get(sha)
@@ -1233,6 +1506,8 @@ def ejecutar_importacion(
                 reporte.completos.append(resultado)
             anotar(resultado)
     finally:
+        if navegador is not None:
+            navegador.close()
         if cliente_propio and cliente is not None:
             cliente.close()
 

@@ -83,6 +83,7 @@ def _ejecutar(
     *,
     dominios: list[str] | None = None,
     dry_run: bool = False,
+    navegador=None,
 ):
     excel = _crear_excel(tmp_path / "fuentes.xlsx", filas)
     sitios = _crear_sitios(tmp_path / "sitios.yaml", dominios)
@@ -97,6 +98,7 @@ def _ejecutar(
         dry_run=dry_run,
         cliente=cliente,
         limitador=importador.Limitador(0),
+        navegador=navegador,
     )
     if cliente is not None:
         cliente.close()
@@ -573,6 +575,287 @@ class TestDescargasSimuladas:
         )
         assert intentos == 3
         assert len(reporte.descargados) == 1
+
+    def test_solo_reintenta_fuentes_sin_archivo(
+        self, importador, tmp_path: Path
+    ) -> None:
+        corpus = tmp_path / "oficial"
+        corpus.mkdir()
+        meta_path = corpus / "documento.meta.yaml"
+        meta_path.write_text(
+            _meta_completa(
+                importador,
+                "Documento",
+                "https://www.sunat.gob.pe/documento.pdf",
+            ),
+            encoding="utf-8",
+        )
+
+        assert importador.debe_reintentar_fuente(meta_path, corpus)
+        (corpus / "documento.pdf").write_bytes(_pdf())
+        assert not importador.debe_reintentar_fuente(meta_path, corpus)
+        assert importador.debe_reintentar_fuente(None, corpus)
+
+    def test_decision_de_playwright_solo_403_permitido_sin_archivo(
+        self, importador
+    ) -> None:
+        assert importador.debe_usar_playwright(403, True, False)
+        assert not importador.debe_usar_playwright(404, True, False)
+        assert not importador.debe_usar_playwright(403, False, False)
+        assert not importador.debe_usar_playwright(403, True, True)
+
+    def test_403_visita_portada_toma_cookies_y_reintenta_como_navegador(
+        self, importador, tmp_path: Path
+    ) -> None:
+        solicitudes: list[httpx.Request] = []
+        url = "https://charlas.sunat.gob.pe/documento"
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            solicitudes.append(request)
+            if request.url.path == "/":
+                return httpx.Response(
+                    200,
+                    headers={
+                        "content-type": "text/html",
+                        "set-cookie": "sesion=abc; Path=/; HttpOnly",
+                    },
+                    content=b"<html><body>Portada</body></html>",
+                )
+            intentos = sum(item.url.path == "/documento" for item in solicitudes)
+            if intentos == 1:
+                return httpx.Response(403)
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                content=b"<html><body>Contenido recuperado</body></html>",
+            )
+
+        reporte, corpus, _ = _ejecutar(
+            importador,
+            tmp_path,
+            [("Documento bloqueado", url)],
+            handler,
+            dominios=["sunat.gob.pe"],
+        )
+
+        assert len(reporte.descargados) == 1
+        assert [str(item.url) for item in solicitudes] == [url, url.split("/documento")[0] + "/", url]
+        portada = solicitudes[1]
+        reintento = solicitudes[2]
+        assert portada.headers["Accept"] == importador.ACCEPT_NAVEGADOR
+        assert portada.headers["Accept-Language"].startswith("es-PE")
+        assert portada.headers["Referer"] == "https://charlas.sunat.gob.pe/"
+        assert reintento.headers["Referer"] == "https://charlas.sunat.gob.pe/"
+        assert reintento.headers["Sec-Fetch-Mode"] == "navigate"
+        assert reintento.headers["Cookie"] == "sesion=abc"
+        assert "Contenido recuperado" in next(corpus.glob("*.md")).read_text(
+            encoding="utf-8"
+        )
+
+    def test_403_persistentemente_bloqueado_usa_navegador_y_lo_cierra(
+        self, importador, tmp_path: Path
+    ) -> None:
+        class NavegadorFalso:
+            def __init__(self):
+                self.llamadas = []
+                self.cerrado = False
+
+            def descargar(self, url: str, titulo: str):
+                self.llamadas.append((url, titulo))
+                return importador.ContenidoNavegador(
+                    ".md",
+                    f"# {titulo}\n\nTexto visible de Edge\n".encode("utf-8"),
+                    url,
+                )
+
+            def close(self):
+                self.cerrado = True
+
+        navegador = NavegadorFalso()
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(403)
+
+        reporte, corpus, _ = _ejecutar(
+            importador,
+            tmp_path,
+            [("Página bloqueada", "https://emprender.sunat.gob.pe/pagina")],
+            handler,
+            navegador=navegador,
+        )
+
+        assert len(reporte.descargados) == 1
+        assert len(navegador.llamadas) == 1
+        assert navegador.cerrado
+        assert "Texto visible de Edge" in next(corpus.glob("*.md")).read_text(
+            encoding="utf-8"
+        )
+
+    def test_sin_playwright_informa_instalacion_y_continua(
+        self, importador, tmp_path: Path, monkeypatch
+    ) -> None:
+        navegador = importador.DescargadorPlaywright()
+
+        def sin_dependencia():
+            raise ImportError("No module named playwright")
+
+        monkeypatch.setattr(
+            navegador, "_cargar_sync_playwright", sin_dependencia
+        )
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(403)
+
+        reporte, corpus, _ = _ejecutar(
+            importador,
+            tmp_path,
+            [
+                ("Primera", "https://emprender.sunat.gob.pe/primera"),
+                ("Segunda", "https://emprender.sunat.gob.pe/segunda"),
+            ],
+            handler,
+            navegador=navegador,
+        )
+
+        assert len(reporte.fallidos) == 2
+        assert all(
+            "python -m pip install -e" in item.motivo
+            for item in reporte.fallidos
+        )
+        assert all("msedge" in item.motivo for item in reporte.fallidos)
+        assert not list(corpus.glob("*.md"))
+
+    def test_playwright_reutiliza_un_edge_y_extrae_pdf_y_texto_visible(
+        self, importador, monkeypatch
+    ) -> None:
+        pdf = _pdf("PDF desde Edge")
+
+        class RespuestaFalsa:
+            def __init__(self, url: str):
+                self.url = url
+                self.status = 200
+                self.headers = {
+                    "content-type": (
+                        "application/pdf" if url.endswith(".pdf") else "text/html"
+                    )
+                }
+
+            def body(self):
+                return pdf
+
+        class CuerpoFalso:
+            def inner_text(self, timeout: int):
+                assert timeout == 60_000
+                return "Texto visible renderizado"
+
+        class PaginaFalsa:
+            def __init__(self, contexto):
+                self.contexto = contexto
+                self.cerrada = False
+
+            def set_default_timeout(self, timeout: int):
+                assert timeout == 60_000
+
+            def on(self, _evento: str, _callback):
+                return None
+
+            def goto(self, url: str, **opciones):
+                assert opciones["timeout"] == 60_000
+                assert opciones["referer"].endswith("/")
+                return RespuestaFalsa(url)
+
+            def locator(self, selector: str):
+                assert selector == "body"
+                return CuerpoFalso()
+
+            def close(self):
+                assert not self.cerrada
+                self.cerrada = True
+                self.contexto.activas -= 1
+
+        class ContextoFalso:
+            def __init__(self):
+                self.activas = 0
+                self.maximo_activas = 0
+                self.paginas = []
+                self.cerrado = False
+
+            def new_page(self):
+                self.activas += 1
+                self.maximo_activas = max(self.maximo_activas, self.activas)
+                pagina = PaginaFalsa(self)
+                self.paginas.append(pagina)
+                return pagina
+
+            def close(self):
+                self.cerrado = True
+
+        class ChromiumFalso:
+            def __init__(self):
+                self.lanzamientos = []
+                self.navegador = None
+                self.contexto = None
+
+            def launch(self, channel: str, headless: bool):
+                self.lanzamientos.append((channel, headless))
+                contexto = ContextoFalso()
+                self.contexto = contexto
+
+                class NavegadorFalso:
+                    def __init__(self):
+                        self.cerrado = False
+
+                    def new_context(self, **_opciones):
+                        return contexto
+
+                    def close(self):
+                        self.cerrado = True
+
+                self.navegador = NavegadorFalso()
+                return self.navegador
+
+        class GestorFalso:
+            def __init__(self):
+                self.chromium = ChromiumFalso()
+                self.detenido = False
+
+            def stop(self):
+                self.detenido = True
+
+        gestor = GestorFalso()
+
+        class FabricaFalsa:
+            def start(self):
+                return gestor
+
+        monkeypatch.setattr(
+            importador.DescargadorPlaywright,
+            "_cargar_sync_playwright",
+            staticmethod(lambda: FabricaFalsa),
+        )
+        descargador = importador.DescargadorPlaywright()
+
+        contenido_pdf = descargador.descargar(
+            "https://charlas.sunat.gob.pe/archivo.pdf", "PDF bloqueado"
+        )
+        contenido_web = descargador.descargar(
+            "https://emprender.sunat.gob.pe/pagina", "Web bloqueada"
+        )
+        descargador.close()
+
+        assert gestor.chromium.lanzamientos == [("msedge", True)]
+        assert contenido_pdf.extension == ".pdf"
+        assert contenido_pdf.datos == pdf
+        assert contenido_web.extension == ".md"
+        assert b"Texto visible renderizado" in contenido_web.datos
+        contexto = gestor.chromium.contexto
+        navegador = gestor.chromium.navegador
+        assert navegador.cerrado
+        assert gestor.detenido
+        assert contexto.cerrado
+        assert len(contexto.paginas) == 2
+        assert all(pagina.cerrada for pagina in contexto.paginas)
+        assert contexto.maximo_activas == 1
 
 
 class TestConfirmarLote:
