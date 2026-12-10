@@ -7,10 +7,11 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth0 import verificar_auth0_id_token
 from app.core.db import async_session
 from app.core.rbac import (
     ROLES_APROBACION,
@@ -36,6 +37,10 @@ class LoginRequest(BaseModel):
     email: str
     password: str
     mfa_code: str | None = None
+
+
+class Auth0LoginRequest(BaseModel):
+    id_token: str = Field(min_length=1, max_length=16384)
 
 
 class TokenResponse(BaseModel):
@@ -247,6 +252,59 @@ async def login(payload: LoginRequest) -> TokenResponse:
         access_token=access_token,
         expires_in=_expires_in_seconds(),
         mfa_activo=bool(user_row["mfa_activo"]),
+        mfa_verified=mfa_verified,
+    )
+
+
+@router.post("/auth0", response_model=TokenResponse)
+async def login_auth0(payload: Auth0LoginRequest) -> TokenResponse:
+    """Convierte una identidad Auth0 verificada en JWT local, sin escalar permisos."""
+    try:
+        claims = await verificar_auth0_id_token(payload.id_token)
+    except ValueError as exc:
+        raise _unauthorized() from exc
+
+    email = str(claims["email"]).strip().lower()
+    async with async_session() as session:
+        async with session.begin():
+            result = await session.execute(
+                text(
+                    """
+                    SELECT
+                        id::text, email::text, mfa_secret, mfa_activo,
+                        es_admin_ff, activo
+                    FROM usuario
+                    WHERE email = :email
+                    """
+                ),
+                {"email": email},
+            )
+            user_row = result.mappings().one_or_none()
+            if user_row is None or not bool(user_row["activo"]):
+                raise _unauthorized()
+
+            usuario_id = UUID(str(user_row["id"]))
+            mfa_activo = bool(user_row["mfa_activo"])
+            mfa_verified = mfa_hook(
+                mfa_activo=mfa_activo,
+                mfa_secret=(
+                    str(user_row["mfa_secret"])
+                    if user_row["mfa_secret"] is not None
+                    else None
+                ),
+                mfa_code=None,
+            )
+            access_token = create_access_token(
+                subject=str(usuario_id),
+                email=str(user_row["email"]),
+                es_admin_ff=bool(user_row["es_admin_ff"]),
+                mfa_activo=mfa_activo,
+            )
+
+    return TokenResponse(
+        access_token=access_token,
+        expires_in=_expires_in_seconds(),
+        mfa_activo=mfa_activo,
         mfa_verified=mfa_verified,
     )
 

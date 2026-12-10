@@ -4,9 +4,11 @@ import type { FormEvent } from "react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { Auth0LoginButton } from "@/components/Auth0LoginButton";
 import { BrandText } from "@/components/BrandText";
 import { apiFetch } from "@/lib/api";
 import { setToken } from "@/lib/auth";
+import { AUTH0_ENABLED } from "@/lib/auth0-config";
 
 type LoginResponse = {
   access_token: string;
@@ -123,6 +125,17 @@ export default function LoginPage() {
           >
             {pending ? "Entrando..." : "Entrar"}
           </button>
+
+          {AUTH0_ENABLED ? (
+            <div className="space-y-3">
+              <div className="flex items-center gap-3" aria-hidden="true">
+                <span className="h-px flex-1 bg-zinc-200" />
+                <span className="text-xs text-zinc-500">o</span>
+                <span className="h-px flex-1 bg-zinc-200" />
+              </div>
+              <Auth0LoginButton onError={setError} />
+            </div>
+          ) : null}
         </form>
       </section>
     </main>

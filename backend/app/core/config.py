@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     jwt_secret: str = "cambiar-esto-por-un-secreto-largo"
     jwt_expire_minutes: int = 60
 
+    # Auth0 opcional: autentica identidad; autorización sigue en usuario/membresia.
+    auth0_domain: str = ""
+    auth0_client_id: str = ""
+
     llm_provider: str = "ollama"
     llm_model: str = ""
     embed_provider: str = "ollama"
