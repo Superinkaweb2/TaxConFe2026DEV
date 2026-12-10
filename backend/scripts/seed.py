@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 from pathlib import Path
 from uuid import UUID
@@ -101,10 +100,26 @@ SEED_USUARIOS: list[dict[str, object]] = [
 ]
 
 
+def _resolver_password() -> str:
+    """Obtiene la contraseña del seed; exige ENV=development para el fallback."""
+    if settings.seed_password:
+        return settings.seed_password
+    if settings.environment.strip().lower() == "development":
+        print(
+            "AVISO: SEED_PASSWORD no está definida; se usa la contraseña de "
+            "desarrollo porque ENV=development.",
+            file=sys.stderr,
+        )
+        return SEED_PASSWORD_DEFAULT
+    raise SystemExit(
+        "ERROR: SEED_PASSWORD no está definida y ENV no es 'development'. "
+        "Define SEED_PASSWORD en .env o en el entorno antes de ejecutar el seed."
+    )
+
+
 async def seed() -> None:
     """Inserta datos semilla de forma idempotente usando el rol dueño."""
-    password = os.environ.get("SEED_PASSWORD", SEED_PASSWORD_DEFAULT)
-    password_hash = hash_password(password)
+    password_hash = hash_password(_resolver_password())
 
     owner_engine = create_async_engine(settings.database_url_owner)
     try:

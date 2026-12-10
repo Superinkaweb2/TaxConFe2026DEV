@@ -13,7 +13,7 @@ import {
 
 import { BrandText } from "@/components/BrandText";
 import { LogoutButton } from "@/components/LogoutButton";
-import { API_URL } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 import {
   ESTADO_CLASS,
   ESTADO_LABEL,
@@ -89,7 +89,7 @@ async function pedir<T>(
   token: string,
   signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch(`${API_URL}${ruta}`, {
+  const response = await apiFetch(ruta, {
     headers: { Authorization: `Bearer ${token}` },
     signal,
   });
@@ -492,8 +492,8 @@ function AlertasBoard() {
     setCruceMensaje("Encolando el cruce de comprobantes...");
 
     try {
-      const response = await fetch(
-        `${API_URL}/empresas/${empresaId}/periodos/${anioMes}/cruces`,
+      const response = await apiFetch(
+        `/empresas/${empresaId}/periodos/${anioMes}/cruces`,
         {
           method: "POST",
           headers: { Authorization: `Bearer ${token}` },
@@ -611,8 +611,8 @@ function AlertasBoard() {
     setErrorEstado(null);
     setMensajeEstado(null);
     try {
-      const response = await fetch(
-        `${API_URL}/alertas/${alertaSeleccionada.id}/estado`,
+      const response = await apiFetch(
+        `/alertas/${alertaSeleccionada.id}/estado`,
         {
           method: "POST",
           headers: {

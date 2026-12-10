@@ -6,15 +6,12 @@ Guía corta para presentar la demo en Windows 11. Usa solo datos ficticios.
 
 1. Haz doble clic en `DEMO_INICIAR.bat` (en la raíz del proyecto).
 2. Espera el mensaje **DEMO LISTA**. El script abre solo
-   `http://localhost:3000/login` y muestra en pantalla los usuarios, la
-   contraseña y la ruta completa de los dos archivos de demo.
-3. En el login escribe uno de los usuarios de la tabla y la contraseña; después
-   pulsa **Entrar**.
-
-Las credenciales de prueba solo se muestran en la ventana de
-`DEMO_INICIAR.bat` y en este documento.
-
-Contraseña de todos los usuarios: `taxconfe-seed-123!`
+   `http://localhost:3000/login` y muestra en pantalla los usuarios y la ruta
+   completa de los dos archivos de demo. No imprime la contraseña.
+3. En el login escribe uno de los usuarios de la tabla y la contraseña definida
+   en `SEED_PASSWORD` dentro de `.env`; después pulsa **Entrar**. En
+   `ENV=development` puedes omitir `SEED_PASSWORD` y se usa la contraseña de
+   desarrollo del seed.
 
 | Rol | Usuario | Qué puede hacer en la demo |
 | --- | --- | --- |

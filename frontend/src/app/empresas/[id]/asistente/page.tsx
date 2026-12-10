@@ -12,7 +12,7 @@ import {
 
 import { BrandText } from "@/components/BrandText";
 import { LogoutButton } from "@/components/LogoutButton";
-import { API_URL } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 import {
   type CitaAsistente,
   type FragmentoUsado,
@@ -91,7 +91,7 @@ async function pedir<T>(
   token: string,
   signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch(`${API_URL}${ruta}`, {
+  const response = await apiFetch(ruta, {
     headers: { Authorization: `Bearer ${token}` },
     signal,
   });
@@ -536,8 +536,8 @@ function AsistentePanel() {
     solicitudRef.current = controller;
 
     try {
-      const response = await fetch(
-        `${API_URL}/empresas/${empresaId}/chat`,
+      const response = await apiFetch(
+        `/empresas/${empresaId}/chat`,
         {
           method: "POST",
           headers: {

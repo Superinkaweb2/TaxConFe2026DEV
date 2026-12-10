@@ -28,8 +28,6 @@ Usuarios de ejemplo, todos con membresías ficticias:
 | `revisor@example.test` | `revisor` en `Empresa de Prueba 01` | `false` |
 | `cliente@example.test` | `cliente` en `Empresa de Prueba 01` | `false` |
 
-**Contraseña de prueba para todos los usuarios semilla:** `taxconfe-seed-123!`
-
-Se puede sobrescribir con `SEED_PASSWORD` al ejecutar `python scripts/seed.py`. Nunca usar una contraseña real. `.env` no se sube al repositorio.
+La contraseña de todos los usuarios semilla se toma de `SEED_PASSWORD` (en `.env` o en el entorno). Solo con `ENV=development` puedes omitirla: en ese caso se usa la contraseña histórica de desarrollo. Con cualquier otro `ENV`, el seed falla con un aviso. Nunca usar una contraseña real. `.env` no se sube al repositorio.
 
 El login usa JWT (`JWT_SECRET`, `JWT_EXPIRE_MINUTES`) y bcrypt. MFA TOTP (`mfa_secret`, `mfa_activo`, `pyotp`) está como campo y hook; no se fuerza todavía.

@@ -6,7 +6,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { BrandText } from "@/components/BrandText";
 import { LogoutButton } from "@/components/LogoutButton";
-import { API_URL } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 import {
   SEVERIDADES,
   SEVERIDAD_CLASS,
@@ -100,7 +100,7 @@ async function pedir<T>(
   token: string,
   signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch(`${API_URL}${ruta}`, {
+  const response = await apiFetch(ruta, {
     headers: { Authorization: `Bearer ${token}` },
     signal,
   });

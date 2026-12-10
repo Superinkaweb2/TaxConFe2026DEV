@@ -2,6 +2,7 @@ from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -20,8 +21,16 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "Tax con Fe API"
-    environment: str = "development"
+    # ENV=development permite usar la contraseña de seed de desarrollo.
+    environment: str = Field(
+        default="",
+        validation_alias=AliasChoices("ENV", "ENVIRONMENT"),
+    )
+    seed_password: str = ""
     debug: bool = False
+
+    # Orígenes permitidos por CORS, separados por comas.
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     # PostgreSQL: el dueño solo migra; la app usa el rol sin BYPASSRLS.
     postgres_user: str = "chullpi"

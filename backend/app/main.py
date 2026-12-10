@@ -8,14 +8,24 @@ from app.api.empresas import router as empresas_router
 from app.api.rag import router as rag_router
 from app.core.config import settings
 
+
+def _cors_origins() -> list[str]:
+    """Lee CORS_ORIGINS como lista separada por comas."""
+    return [
+        origen.strip()
+        for origen in settings.cors_origins.split(",")
+        if origen.strip()
+    ]
+
+
 app = FastAPI(title=settings.app_name)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
-    allow_headers=["*"],
+    allow_headers=["Authorization", "Content-Type", "ngrok-skip-browser-warning"],
 )
 
 app.include_router(auth_router)

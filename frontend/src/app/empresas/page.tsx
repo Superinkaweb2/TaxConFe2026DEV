@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 
 import { BrandText } from "@/components/BrandText";
 import { LogoutButton } from "@/components/LogoutButton";
-import { API_URL } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 import { puedeVerAlertas } from "@/lib/alertas";
 import { clearToken, getToken } from "@/lib/auth";
 
@@ -36,7 +36,7 @@ export default function MisEmpresasPage() {
     }
 
     try {
-      const response = await fetch(`${API_URL}/empresas`, {
+      const response = await apiFetch("/empresas", {
         headers: { Authorization: `Bearer ${token}` },
       });
 

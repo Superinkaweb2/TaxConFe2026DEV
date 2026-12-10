@@ -1,5 +1,9 @@
 ﻿#Requires -Version 5.1
+param(
+    [switch]$Publico
+)
 # Arranca toda la demo de Tax con Fe con un solo doble clic.
+# Con -Publico no abre el login local y levanta un túnel ngrok hacia la API.
 # Los procesos quedan ocultos; sus logs y PIDs viven en logs/ (ignorada por git).
 
 $ErrorActionPreference = "Stop"
@@ -14,8 +18,14 @@ $PidFile = Join-Path $Logs "demo_pids.json"
 $Python = Join-Path $Backend ".venv\Scripts\python.exe"
 $Arq = Join-Path $Backend ".venv\Scripts\arq.exe"
 $EmpresaDemo = "00000000-0000-4000-8000-000000000001"
-$PasswordDemo = "taxconfe-seed-123!"
 $script:Procesos = @()
+
+if ($Publico) {
+    # Fuerza que el seed exija SEED_PASSWORD antes de exponer la API.
+    $env:ENV = "production"
+} else {
+    $env:ENV = "development"
+}
 
 New-Item -ItemType Directory -Force -Path $Logs | Out-Null
 
@@ -176,6 +186,43 @@ function Esperar-Url([string]$url, [int]$segundos, [string]$nombre) {
     Fallo "$nombre no respondió en $segundos segundos. Revisa los archivos de logs\."
 }
 
+function Leer-VariableEntorno([string]$nombre) {
+    # Lee una variable del proceso o del .env; no imprime su valor.
+    $valor = [Environment]::GetEnvironmentVariable($nombre, "Process")
+    if ($valor) { return $valor.Trim() }
+    $rutaEnv = Join-Path $Raiz ".env"
+    if (Test-Path $rutaEnv) {
+        foreach ($linea in Get-Content -Path $rutaEnv -Encoding UTF8) {
+            if ($linea -match "^\s*$([regex]::Escape($nombre))\s*=\s*(.*)$") {
+                $valor = $matches[1].Trim().Trim('"').Trim("'")
+                if ($valor) { return $valor }
+            }
+        }
+    }
+    return ""
+}
+
+function Esperar-Ngrok([int]$segundos) {
+    Write-Host "Esperando la URL pública de ngrok..."
+    $limite = (Get-Date).AddSeconds($segundos)
+    while ((Get-Date) -lt $limite) {
+        try {
+            $respuesta = Invoke-RestMethod -Uri "http://127.0.0.1:4040/api/tunnels" -TimeoutSec 3
+            $tunel = @($respuesta.tunnels) |
+                Where-Object { $_.public_url -like "https://*" } |
+                Select-Object -First 1
+            if ($null -ne $tunel) {
+                Write-Host "  Túnel listo: $($tunel.public_url)"
+                return [string]$tunel.public_url
+            }
+        } catch {
+            # La interfaz local de ngrok todavía no responde.
+        }
+        Start-Sleep -Seconds 2
+    }
+    return ""
+}
+
 Write-Host "============================================"
 Write-Host " Tax con Fe - Iniciando la demo"
 Write-Host "============================================"
@@ -193,6 +240,18 @@ if ($null -eq $npmCmd) {
 }
 $Npm = $npmCmd.Source
 
+$Ngrok = $null
+if ($Publico) {
+    $ngrokCmd = Get-Command ngrok -ErrorAction SilentlyContinue
+    if ($null -eq $ngrokCmd) {
+        Fallo "No se encontró ngrok. Instálalo y configura tu authtoken con 'ngrok config add-authtoken ...' (el token no se guarda en este repo)."
+    }
+    $Ngrok = $ngrokCmd.Source
+    if (-not (Leer-VariableEntorno "SEED_PASSWORD")) {
+        Fallo "En modo público debes definir SEED_PASSWORD en .env o en el entorno antes de iniciar."
+    }
+}
+
 if (Test-Path $PidFile) {
     Write-Host "Detectada una ejecución anterior. Deteniendo sus procesos..."
     try {
@@ -205,7 +264,9 @@ if (Test-Path $PidFile) {
     Start-Sleep -Seconds 1
 }
 
-foreach ($puerto in @(8000, 3000)) {
+$puertosDemo = @(8000, 3000)
+if ($Publico) { $puertosDemo += 4040 }
+foreach ($puerto in $puertosDemo) {
     if (Puerto-Ocupado $puerto) {
         Fallo "El puerto $puerto está ocupado por $(Nombre-Propietario $puerto). Cierra ese programa y vuelve a intentar."
     }
@@ -311,30 +372,63 @@ Iniciar-Oculto "frontend" $Npm `
 Esperar-Url "http://localhost:8000/health" 120 "la API"
 Esperar-Url "http://localhost:3000/login" 180 "el frontend"
 
-# 5. Abrir el navegador y mostrar los datos de la demo.
-try {
-    Start-Process "http://localhost:3000/login" | Out-Null
-} catch {
-    Write-Host "No se pudo abrir el navegador automáticamente. Abre http://localhost:3000/login"
+# 5. En modo público, túnel ngrok hacia la API; nunca se abre el login local.
+$UrlApiPublica = ""
+if ($Publico) {
+    $dominio = Leer-VariableEntorno "NGROK_DOMAIN"
+    $argumentosNgrok = @("http", "8000")
+    if ($dominio) {
+        if ($dominio -notmatch "^https?://") { $dominio = "https://$dominio" }
+        $argumentosNgrok += @("--url", $dominio)
+        Write-Host "Dominio ngrok configurado: $dominio"
+    } else {
+        Write-Host "NGROK_DOMAIN vacío: se usará el dominio dev asignado a tu cuenta."
+    }
+    Write-Host "Iniciando túnel ngrok hacia el puerto 8000..."
+    Iniciar-Oculto "ngrok" $Ngrok $argumentosNgrok $Raiz "ngrok"
+    $UrlApiPublica = Esperar-Ngrok 45
+    if (-not $UrlApiPublica) { $UrlApiPublica = $dominio }
+    if (-not $UrlApiPublica) {
+        Fallo "ngrok arrancó pero no se pudo leer la URL pública. Revisa logs\ngrok.err.log."
+    }
+} else {
+    try {
+        Start-Process "http://localhost:3000/login" | Out-Null
+    } catch {
+        Write-Host "No se pudo abrir el navegador automáticamente. Abre http://localhost:3000/login"
+    }
 }
 
 Write-Host ""
 Write-Host "============================================"
-Write-Host " DEMO LISTA"
+if ($Publico) {
+    Write-Host " DEMO PÚBLICA LISTA"
+} else {
+    Write-Host " DEMO LISTA"
+}
 Write-Host "============================================"
-Write-Host "Usuarios de prueba (contraseña: $PasswordDemo)"
+Write-Host "Usuarios de prueba:"
 Write-Host "  admin@example.test         (admin FF)"
 Write-Host "  especialista@example.test  (especialista)"
 Write-Host "  revisor@example.test       (revisor)"
 Write-Host "  cliente@example.test       (cliente)"
+Write-Host ""
+Write-Host "Contraseña: la definida en SEED_PASSWORD (.env). No se muestra en pantalla."
 Write-Host ""
 Write-Host "Archivos de demo:"
 Write-Host "  RCE (TXT):      $rce"
 Write-Host "  Contanet (XLSX): $contanet"
 Write-Host ""
 Write-Host "Empresa de demo: $EmpresaDemo (Empresa de Prueba 01)"
-Write-Host "Escribe uno de estos usuarios y la contraseña en el login."
-Write-Host "Abre http://localhost:3000/login en el navegador."
+if ($Publico) {
+    Write-Host "API pública (ngrok): $UrlApiPublica"
+    Write-Host "Configura NEXT_PUBLIC_API_URL=$UrlApiPublica en Vercel"
+    Write-Host "y CORS_ORIGINS con la URL pública de tu frontend en Vercel."
+    Write-Host "Abre tu frontend de Vercel; el login local no se abre."
+} else {
+    Write-Host "Escribe uno de estos usuarios y la contraseña en el login."
+    Write-Host "Abre http://localhost:3000/login en el navegador."
+}
 Write-Host "Para reiniciar los datos, usa DEMO_REINICIAR_DATOS.bat."
 Write-Host "Para cerrar todo, haz doble clic en DEMO_CERRAR.bat."
 Write-Host ""

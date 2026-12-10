@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 
 import { BrandText } from "@/components/BrandText";
 import { LogoutButton } from "@/components/LogoutButton";
-import { API_URL } from "@/lib/api";
+import { apiFetch, apiStreamSSE } from "@/lib/api";
 import { puedeVerAlertas } from "@/lib/alertas";
 import { getToken } from "@/lib/auth";
 
@@ -61,22 +61,22 @@ function CargaCard({
     const token = getToken();
     if (!token) return;
 
-    const source = new EventSource(
-      `${API_URL}/cargas/${carga.id}/eventos?access_token=${encodeURIComponent(token)}`,
-    );
-
-    source.addEventListener("progreso", (event) => {
-      try {
-        const data = JSON.parse(event.data) as Carga & { final?: boolean };
+    const controller = new AbortController();
+    void apiStreamSSE(
+      `/cargas/${carga.id}/eventos`,
+      token,
+      (evento, datos) => {
+        if (evento !== "progreso") return;
+        const data = datos as Carga & { final?: boolean };
         onUpdate(data);
-        if (data.final || FINALES.has(data.estado)) source.close();
-      } catch {
-        // evento SSE invalido se ignora
-      }
+        if (data.final || FINALES.has(data.estado)) controller.abort();
+      },
+      controller.signal,
+    ).catch(() => {
+      // La suscripción termina al desmontar o al llegar al estado final.
     });
 
-    source.onerror = () => source.close();
-    return () => source.close();
+    return () => controller.abort();
   }, [carga.id, carga.estado, onUpdate]);
 
   return (
@@ -126,7 +126,7 @@ function CargasInner() {
 
     async function cargarRoles() {
       try {
-        const response = await fetch(`${API_URL}/empresas`, {
+        const response = await apiFetch("/empresas", {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (!response.ok) return;
@@ -150,7 +150,7 @@ function CargasInner() {
     if (!token) return;
 
     try {
-      const response = await fetch(`${API_URL}/empresas/${empresaId}/cargas`, {
+      const response = await apiFetch(`/empresas/${empresaId}/cargas`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!response.ok) throw new Error("cargas");
@@ -193,7 +193,7 @@ function CargasInner() {
       form.append("anio_mes", anioMes);
       form.append("tipo", tipo);
 
-      const response = await fetch(`${API_URL}/empresas/${empresaId}/cargas`, {
+      const response = await apiFetch(`/empresas/${empresaId}/cargas`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
         body: form,

@@ -108,6 +108,11 @@ os.environ["DATABASE_URL_APP"] = DATABASE_URL_APP_TEST
 os.environ["DATABASE_URL_RAG"] = DATABASE_URL_RAG_TEST
 os.environ["REDIS_URL"] = REDIS_URL_TEST
 
+# Aísla el seed de la configuración local: la suite siempre usa la contraseña
+# histórica de desarrollo, aunque el `.env` del usuario defina otra.
+os.environ["ENV"] = "development"
+os.environ["SEED_PASSWORD"] = "taxconfe-seed-123!"
+
 
 async def _crear_base_si_falta() -> None:
     """Conecta a `postgres` con el rol dueño y crea chullpi_test si no existe."""

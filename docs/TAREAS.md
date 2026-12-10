@@ -73,3 +73,8 @@ Las tareas detalladas de cada día las redacta Claude (con los formatos reales d
 - **T5.4 Modo conversación**
 - **T5.5 Diseño del chat**
 
+## DÍA 6 — Despliegue público
+
+- **T6.1 Preparar despliegue público:** frontend en Vercel (Root Directory `frontend`) y API en la PC expuesta con el dominio fijo gratuito de ngrok. `NEXT_PUBLIC_API_URL` como única variable del frontend y todas las llamadas envían `ngrok-skip-browser-warning: true`; CORS configurable con `CORS_ORIGINS` (incluye `Authorization` y esa cabecera); seed con `SEED_PASSWORD` obligatoria salvo `ENV=development`; contraseña fuera de `DEMO.md` y de la salida de `DEMO_INICIAR.bat`; `DEMO_PUBLICO.bat` arranca todo, no abre el login local y levanta ngrok sin tokens en el archivo; `.gitignore` verificado; pasos en `docs/DESPLIEGUE.md`.
+  Aceptación: `pytest -q`, `npm run lint` y `npm run build` en verde.
+

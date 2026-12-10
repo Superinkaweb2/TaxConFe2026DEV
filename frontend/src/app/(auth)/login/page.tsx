@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { BrandText } from "@/components/BrandText";
-import { API_URL } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 import { setToken } from "@/lib/auth";
 
 type LoginResponse = {
@@ -27,7 +27,7 @@ export default function LoginPage() {
 
   async function destinoTrasLogin(token: string): Promise<string> {
     try {
-      const response = await fetch(`${API_URL}/empresas`, {
+      const response = await apiFetch("/empresas", {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!response.ok) return "/empresas";
@@ -45,7 +45,7 @@ export default function LoginPage() {
     setError(null);
 
     try {
-      const response = await fetch(`${API_URL}/auth/login`, {
+      const response = await apiFetch("/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
