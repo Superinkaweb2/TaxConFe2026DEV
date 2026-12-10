@@ -96,7 +96,7 @@ async def _set_local_empresa_ids(
         # Equivalente a SET LOCAL app.empresa_ids = '<uuid1>,<uuid2>'.
         await session.execute(text(f"SET LOCAL app.empresa_ids = '{ids}'"))
     else:
-        await session.execute(text("RESET LOCAL app.empresa_ids"))
+        await session.execute(text("SET LOCAL app.empresa_ids = ''"))
 
 
 async def _membresias_de_usuario(

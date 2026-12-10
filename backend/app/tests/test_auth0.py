@@ -15,6 +15,7 @@ from sqlalchemy import text
 
 import app.api.auth as auth_module
 import app.core.auth0 as auth0_module
+from app.api.auth import _set_local_empresa_ids
 from app.core.config import settings
 from app.core.db import async_session
 from app.core.db import engine as app_engine
@@ -236,4 +237,25 @@ async def test_auth0_no_crea_usuario_ni_acepta_inactivo(
                 await session.execute(
                     text("DELETE FROM usuario WHERE email = 'nuevo@example.test'")
                 )
+        await app_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_set_local_empresa_ids_vacio_no_falla() -> None:
+    """Sin membresías, RLS recibe una lista UUID vacía, no un RESET inválido."""
+    try:
+        async with async_session() as session:
+            async with session.begin():
+                await _set_local_empresa_ids(session, [])
+                resultado = await session.execute(
+                    text(
+                        """
+                        SELECT string_to_array(
+                            current_setting('app.empresa_ids', true), ','
+                        )::uuid[] AS empresa_ids
+                        """
+                    )
+                )
+                assert resultado.scalar_one() == []
+    finally:
         await app_engine.dispose()
