@@ -186,7 +186,7 @@ async def responder(
         if salida["sin_evidencia"]:
             abstencion = _abstencion("EVIDENCIA_BAJA")
             abstencion["respuesta"] = salida["respuesta"]
-            abstencion["conflicto"] = conflicto
+            # Una abstención no afirma posturas: nunca arrastra el conflicto.
             abstencion["fragmentos_usados"] = [
                 _fragmento_resumen(fragmento) for fragmento in fragmentos
             ]

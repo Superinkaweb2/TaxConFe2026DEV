@@ -161,9 +161,24 @@ async def _busqueda_lexica(
 
 
 def _vigente(fragmento: Fragmento, fecha: date) -> bool:
-    if fragmento.vigente_desde is None or fragmento.vigente_desde > fecha:
+    # Las fechas son opcionales: NULL no acota la vigencia; solo las fechas
+    # informadas pueden excluir una fuente por anterior o posterior al periodo.
+    if fragmento.vigente_desde is not None and fragmento.vigente_desde > fecha:
         return False
     return fragmento.vigente_hasta is None or fecha < fragmento.vigente_hasta
+
+
+def _seleccionar_para_contexto(
+    fragmentos: list[Fragmento], limite: int = 8
+) -> list[Fragmento]:
+    """Recorta por relevancia; el nivel solo ordena la presentación."""
+    mejores = sorted(fragmentos, key=lambda item: (-item.score, item.id))[:limite]
+    return [
+        replace(fragmento, fragmento_id=f"F{indice}")
+        for indice, fragmento in enumerate(
+            sorted(mejores, key=lambda item: (item.nivel, -item.score, item.id)), 1
+        )
+    ]
 
 
 def _hay_conflicto(fragmentos: list[Fragmento]) -> bool:
@@ -244,11 +259,5 @@ async def recuperar(
     if not con_evidencia:
         return Recuperacion([], motivo_abstencion="EVIDENCIA_BAJA")
 
-    mejores = sorted(con_evidencia, key=lambda item: (-item.score, item.id))[:8]
-    ordenados = [
-        replace(fragmento, fragmento_id=f"F{indice}")
-        for indice, fragmento in enumerate(
-            sorted(mejores, key=lambda item: (item.nivel, -item.score, item.id)), 1
-        )
-    ]
+    ordenados = _seleccionar_para_contexto(con_evidencia)
     return Recuperacion(ordenados, conflicto=_hay_conflicto(ordenados))

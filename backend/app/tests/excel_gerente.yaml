@@ -1,0 +1,631 @@
+- n: 1
+  pregunta: SUNAT me propone en el RCE una factura que no reconozco como compra de la empresa. ¿La elimino
+    de la propuesta?
+  respuesta_esperada: "No. Los comprobantes que propone SUNAT no se eliminan de la propuesta del RCE:\
+    \ se excluyen. \nLos que agregó el propio contribuyente no se excluyen: se eliminan. Las notas de\
+    \ crédito de la propuesta no pueden excluirse."
+  enlace: https://charlas.sunat.gob.pe/sites/default/files/2024-05/SIRE%20MAYO%20%202024%20parte%2012.pdf
+  fuente: sin_fuente
+- n: 2
+  pregunta: La propuesta de casillas del 621 que muestra SUNAT no coincide con el total de mi RCE. ¿Hay
+    un error?
+  respuesta_esperada: No necesariamente. La propuesta de casillas considera los importes netos de las
+    inconsistencias que inciden en el débito o en el crédito fiscal, por lo que puede diferir del total
+    del registro.
+  enlace: https://charlas.sunat.gob.pe/sites/default/files/2024-05/SIRE%20MAYO%20%202024%20parte%2012.pdf
+  fuente: sin_fuente
+- n: 4
+  pregunta: ¿Puedo presentar el Formulario Virtual 621 sin haber presentado antes mis registros de ventas
+    y compras electrónicos del periodo?
+  respuesta_esperada: No. La Ayuda oficial del FV 621 exige haber presentado antes de la declaración el
+    RVIE y el RCE del periodo que se declara; el formulario muestra automáticamente la información de
+    esos registros como propuesta de casillas, que es editable. Sin registros electrónicos presentados
+    no se puede usar el FV 621. Si por causas no imputables no puede presentarse el Declara Fácil 621,
+    puede usarse el PDT 621 a través de SUNAT Virtual.
+  enlace: https://www.sunat.gob.pe/operacLinea/ayudas/Ayuda_621_IGV_Renta_Mensual.pdf
+  fuente: ayuda_del_formulario_virtual_621.pdf
+- n: 5
+  pregunta: Recibimos en noviembre 2026 una factura emitida en julio 2026. ¿Puedo anotarla en el RCE de
+    noviembre y tomar el crédito?
+  respuesta_esperada: Sí. En el RCE pueden incluirse comprobantes de periodos anteriores. Con la regla
+    vigente (art. 2 de la Ley 29215, según el Informe 052-2018-SUNAT/7T0000), el comprobante puede anotarse
+    en el mes de emisión o dentro de los 12 meses siguientes; el crédito se ejerce en el periodo de anotación.
+  enlace: https://www.sunat.gob.pe/legislacion/oficios/2018/informe-oficios/i052-2018-7T0000.pdf
+  fuente: informe_052_2018_sunat_7t0000.pdf
+- n: 6
+  pregunta: Una factura de octubre 2025 recién se anota en el RCE de diciembre 2026 (14 meses). ¿Tiene
+    crédito?
+  respuesta_esperada: 'Bajo el criterio de SUNAT, no: la anotación debe hacerse en el mes de emisión o
+    dentro de los 12 meses siguientes. Fuera de ese plazo el crédito queda en riesgo de desconocimiento.'
+  enlace: https://www.sunat.gob.pe/legislacion/oficios/2018/informe-oficios/i052-2018-7T0000.pdf
+  fuente: informe_052_2018_sunat_7t0000.pdf
+- n: 7
+  pregunta: ¿No se pierde el crédito si anoto tarde pero antes de que SUNAT me requiera el registro?
+  respuesta_esperada: Según el Informe 052-2018, no se pierde el crédito si la anotación se hace en las
+    hojas que corresponden al mes de emisión (o de pago del impuesto) o a los 12 meses siguientes, antes
+    de que SUNAT requiera la exhibición del registro. No salva una anotación fuera de los 12 meses.
+  enlace: https://www.sunat.gob.pe/legislacion/oficios/2018/informe-oficios/i052-2018-7T0000.pdf
+  fuente: informe_052_2018_sunat_7t0000.pdf
+- n: 8
+  pregunta: ¿Ya está vigente el Decreto Legislativo 1669, que elimina el plazo de 12 meses para anotar?
+  respuesta_esperada: 'No. El D.Leg. 1669 no está vigente: su entrada en vigor está condicionada a la
+    resolución de superintendencia que debe emitir SUNAT, que no se ha publicado. Rige el plazo vigente
+    de anotación. CHULLPI debe tener la regla de anotación como parámetro con fecha de vigencia.'
+  enlace: https://www.congreso.gob.pe/Docs/comisiones2024/Constitucion/files/dl-1669-2024-of.pdf
+  fuente: sin_fuente
+- n: 17
+  pregunta: Un cliente MYPE de restaurantes pregunta qué tasa total aplica en 2026.
+  respuesta_esperada: 'En 2026 aplica la tasa especial del IGV de 8% más el IPM de 2.5%: tasa total de
+    10.5%.'
+  enlace: https://orientacion.sunat.gob.pe/node/1981
+  fuente: orientacion_sunat_igv_restaurantes_y_hoteles.md
+- n: 18
+  pregunta: Un restaurante MYPE forma parte de un grupo económico. ¿Puede aplicar la tasa especial?
+  respuesta_esperada: 'Depende del tipo de relación. La Ley 31556 (art. 2) excluye a las empresas que
+    tengan vinculación económica con otras empresas o grupos económicos, nacionales o extranjeros: en
+    ese caso no aplica la tasa especial. Si forma un grupo económico sin vinculación económica, se evalúa
+    si el grupo en conjunto reúne las características de la ley. La configuración del grupo y de la vinculación
+    se determina según el art. 4 del Reglamento de la Ley MYPE.'
+  enlace: https://www.sunat.gob.pe/legislacion/oficios/2024/informe-oficios/i000037-2024-7T0000.pdf
+  fuente: informe_000037_2024_sunat_7t0000.pdf
+- n: 19
+  pregunta: Compramos a un restaurante que factura con IGV de 10.5%. ¿Cuánto crédito tomamos?
+  respuesta_esperada: El crédito fiscal es el impuesto consignado en el comprobante (8% de IGV + 2.5%
+    de IPM), no el 18% de la base.
+  enlace: https://orientacion.sunat.gob.pe/node/1981
+  fuente: orientacion_sunat_igv_restaurantes_y_hoteles.md
+- n: 20
+  pregunta: Un proveedor aparece en la relación de Sujetos sin Capacidad Operativa (SSCO). ¿Usamos el
+    crédito?
+  respuesta_esperada: 'No, si el comprobante fue emitido por el SSCO hasta el día de la publicación: no
+    permite ejercer el crédito fiscal ni sustentar costo o gasto. Hay dos excepciones: (i) que se solicite
+    la revisión dentro de los 30 días hábiles siguientes a la publicación y SUNAT, en la fiscalización
+    parcial que inicia, reconozca la operación (art. 10); o (ir) que el periodo ya estuviera en fiscalización
+    definitiva o parcial no electrónica en trámite antes de que la atribución quedara firme (art. 9.2).
+    Desde el día siguiente a la publicación, las operaciones con el SSCO tampoco permiten crédito.'
+  enlace: https://leyes.congreso.gob.pe/Documentos/2021_2026/Decretos/Legislativos/2022/DL-1532.pdf
+  fuente: decreto_legislativo_1532_texto_oficial.pdf
+- n: 21
+  pregunta: ¿Cuándo publica SUNAT la relación de SSCO y cada cuánto debo cruzarla?
+  respuesta_esperada: El último día calendario de cada mes, con los sujetos cuya atribución quedó firme
+    en ese mes; si no se publica ese día, el último día del mes siguiente. El cruce debe hacerse cada
+    mes contra todo el padrón de proveedores.
+  enlace: https://leyes.congreso.gob.pe/Documentos/2021_2026/Decretos/Legislativos/2022/DL-1532.pdf
+  fuente: decreto_legislativo_1532_texto_oficial.pdf
+- n: 22
+  pregunta: Un trabajador presentó un ticket ME (comprobante electrónico del sistema Monedero Electrónico)
+    con IGV. ¿Tomamos el crédito?
+  respuesta_esperada: No. El ticket ME no permite ejercer derecho a crédito fiscal ni sustentar costo
+    o gasto para efectos tributarios, salvo que la ley señale algo distinto; tampoco sustenta el traslado
+    de los bienes.
+  enlace: https://www.sunat.gob.pe/legislacion/superin/2017/276-2017.pdf
+  fuente: rs_276_2017_sunat_art_6_2_texto_oficial.pdf
+- n: 23
+  pregunta: 'La empresa tiene ventas gravadas y no gravadas. En los últimos 12 meses: gravadas S/ 900,000
+    y no gravadas S/ 100,000. Compras de uso común con IGV S/ 10,000. ¿Cuánto crédito?'
+  respuesta_esperada: Coeficiente = (operaciones gravadas + exportaciones) / total de operaciones de los
+    últimos 12 meses, incluido el periodo = 900,000 / 1,000,000 = 0.90. Crédito de la compra común = 10,000
+    × 0.90 = S/ 9,000.
+  enlace: https://www.sunat.gob.pe/operacLinea/ayudas/Ayuda_621_IGV_Renta_Mensual.pdf
+  fuente: ayuda_del_formulario_virtual_621.pdf
+- n: 24
+  pregunta: Compramos insumos que solo se destinan a ventas exoneradas. ¿Dónde van?
+  respuesta_esperada: En la casilla 113 (compras netas destinadas a ventas no gravadas). No generan crédito
+    fiscal.
+  enlace: https://www.sunat.gob.pe/operacLinea/ayudas/Ayuda_621_IGV_Renta_Mensual.pdf
+  fuente: ayuda_del_formulario_virtual_621.pdf
+- n: 25
+  pregunta: Compramos un servicio sujeto a detracción y depositamos la detracción un mes después de la
+    emisión. ¿En qué periodo tomamos el crédito?
+  respuesta_esperada: Si el depósito se hizo hasta el quinto día hábil del mes de vencimiento de la declaración
+    del periodo de anotación, el crédito se ejerce en ese periodo de anotación. Si no, el crédito se ejerce
+    a partir del periodo en que se acredite el depósito.
+  enlace: https://www.sunat.gob.pe/legislacion/tributaria/detracciones/tuo-940-ds155-2004-EF.pdf
+  fuente: tuo_del_d_leg_940_detracciones_sunat.pdf
+- n: 26
+  pregunta: Pagamos parcialmente una factura sujeta a detracción. ¿Depositamos la detracción sobre lo
+    pagado?
+  respuesta_esperada: Si se emitió un solo comprobante por toda la operación, la detracción se calcula
+    sobre el importe total, aunque el pago sea parcial. Si por una misma operación se emiten varios comprobantes
+    (uno por cada pago), se detrae sobre el importe consignado en cada comprobante.
+  enlace: https://orientacion.sunat.gob.pe/preguntas-frecuentes-detracciones
+  fuente: preguntas_frecuentes_detracciones.md
+- n: 28
+  pregunta: ¿Podemos pagar el IGV y la Renta del 621 con el saldo de la cuenta de detracciones?
+  respuesta_esperada: Sí. Con esos fondos se pueden pagar tributos de cuenta propia administrados por
+    SUNAT, como el IGV y el Impuesto a la Renta, además de otros conceptos señalados por SUNAT.
+  enlace: https://orientacion.sunat.gob.pe/preguntas-frecuentes-detracciones
+  fuente: preguntas_frecuentes_detracciones.md
+- n: 29
+  pregunta: ¿Y las retenciones del IGV por liquidaciones de compra (617) también se pueden pagar con fondos
+    de detracciones?
+  respuesta_esperada: Sí. SUNAT incluye las retenciones del IGV por liquidaciones de compra entre los
+    conceptos que se pueden pagar con esos fondos.
+  enlace: https://orientacion.sunat.gob.pe/preguntas-frecuentes-detracciones
+  fuente: preguntas_frecuentes_detracciones.md
+- n: 30
+  pregunta: Nos practicaron percepciones en agosto, pero no las declaramos en el 621 de agosto. ¿Las perdimos?
+  respuesta_esperada: No. El cliente puede declararlas en el periodo en que se practicaron o en los meses
+    siguientes, dentro del plazo de prescripción.
+  enlace: https://orientacion.sunat.gob.pe/1-preguntas-frecuentes-percepciones-venta-interna
+  fuente: preguntas_frecuentes_percepciones.md
+- n: 31
+  pregunta: Las percepciones superan el IGV a pagar del mes. ¿Qué pasa con el exceso?
+  respuesta_esperada: El saldo no aplicado se arrastra a los periodos siguientes hasta agotarlo (casillas
+    168 y 164) y no puede compensarse con otras deudas. Puede pedirse su devolución si el monto no aplicado
+    se mantuvo durante al menos tres periodos consecutivos. Los clientes cuyas operaciones exoneradas
+    o exportaciones superen el 50% de sus operaciones declaradas en el último periodo vencido pueden pedir
+    la devolución sin esperar ese plazo.
+  enlace: https://www.sunat.gob.pe/legislacion/superin/2006/058.htm
+  fuente: rs_058_2006_sunat_regimen_de_percepciones.md
+- n: 32
+  pregunta: Un proveedor nos cobró percepción en una venta sujeta a detracción. ¿Es correcto?
+  respuesta_esperada: 'No debería: las operaciones sujetas al sistema de detracciones están excluidas
+    de percepción.'
+  enlace: https://www.sunat.gob.pe/legislacion/superin/2006/058.htm
+  fuente: rs_058_2006_sunat_regimen_de_percepciones.md
+- n: 33
+  pregunta: Un cliente agente de retención nos retuvo IGV. ¿En qué 621 lo deducimos?
+  respuesta_esperada: El proveedor deduce del IGV a pagar las retenciones que le practicaron hasta el
+    último día del periodo de la declaración; se consignan en el 621 de ese periodo.
+  enlace: https://www.sunat.gob.pe/legislacion/superin/2002/037.htm
+  fuente: rs_037_2002_sunat_regimen_de_retenciones.md
+- n: 34
+  pregunta: El cliente nos retuvo el 3% sobre el valor de venta (sin IGV). ¿Está bien?
+  respuesta_esperada: No. La retención del 3% se calcula sobre el precio total que paga el adquirente,
+    incluidos los tributos.
+  enlace: https://orientacion.sunat.gob.pe/06-preguntas-frecuentes-regimen-de-retenciones
+  fuente: preguntas_frecuentes_regimen_de_retenciones.md
+- n: 35
+  pregunta: Somos buenos contribuyentes y un cliente nos aplicó retención. ¿Procede?
+  respuesta_esperada: No. No se retiene a proveedores que sean buenos contribuyentes, agentes de retención
+    o agentes de percepción del IGV, ni en operaciones sujetas al sistema de detracciones, entre otras
+    exclusiones. La condición se verifica al momento del pago.
+  enlace: https://www.sunat.gob.pe/legislacion/superin/2002/037.htm
+  fuente: rs_037_2002_sunat_regimen_de_retenciones.md
+- n: 36
+  pregunta: Una factura en dólares fue pagada en dos partes. ¿Cómo debió retenerse?
+  respuesta_esperada: Sobre el importe de cada pago, convertido a soles al tipo de cambio promedio ponderado
+    venta de la fecha de pago (o el último publicado).
+  enlace: https://orientacion.sunat.gob.pe/06-preguntas-frecuentes-regimen-de-retenciones
+  fuente: preguntas_frecuentes_regimen_de_retenciones.md
+- n: 37
+  pregunta: Las retenciones recibidas superan el IGV del mes. ¿Se pierden?
+  respuesta_esperada: No. El exceso se arrastra a los periodos siguientes hasta agotarse (casillas 176
+    y 165); no puede compensarse con otra deuda tributaria. Puede pedirse la devolución si el saldo no
+    aplicado se mantuvo al menos tres periodos consecutivos.
+  enlace: https://www.sunat.gob.pe/legislacion/superin/2002/037.htm
+  fuente: rs_037_2002_sunat_regimen_de_retenciones.md
+- n: 38
+  pregunta: ¿La casilla 301 (ingresos netos de Renta) debe ser igual a la casilla 100 (ventas netas gravadas
+    de IGV)?
+  respuesta_esperada: 'No necesariamente. La 100 recoge ventas gravadas con IGV; la 301 recoge los ingresos
+    netos para el pago a cuenta: el total de ingresos gravables de tercera categoría devengados en el
+    mes, menos devoluciones, bonificaciones, descuentos y conceptos similares. Por eso incluye ingresos
+    no gravados con IGV pero sí con Renta, como las exportaciones.'
+  enlace: https://www.sunat.gob.pe/operacLinea/ayudas/Ayuda_621_IGV_Renta_Mensual.pdf
+  fuente: ayuda_del_formulario_virtual_621.pdf
+- n: 43
+  pregunta: ¿Cómo se calcula el coeficiente para los pagos a cuenta?
+  respuesta_esperada: Coeficiente = impuesto calculado / ingresos netos del ejercicio anterior (en enero
+    y febrero, del ejercicio precedente al anterior), redondeado a 4 decimales. Cuota A = ingresos netos
+    del mes × coeficiente; cuota B = ingresos netos del mes × 1.5%. Se paga la mayor. Si no hubo impuesto
+    calculado en ninguno de esos ejercicios, se aplica 1.5%.
+  enlace: https://orientacion.sunat.gob.pe/sites/default/files/inline-files/Nuevo_RegimenGeneral-%20VF_0.pdf
+  fuente: sin_fuente
+- n: 45
+  pregunta: ¿Se pueden suspender o modificar los pagos a cuenta durante el año?
+  respuesta_esperada: Depende del sistema. (i) Quienes determinan el pago a cuenta con 1.5% pueden suspenderlo
+    desde el pago a cuenta de febrero, marzo, abril o mayo, con el estado de ganancias y pérdidas al cierre
+    del mes anterior (31 de enero, fin de febrero, 31 de marzo o 30 de abril), siempre que el coeficiente
+    resultante no supere 0.0013, 0.0025, 0.0038 o 0.0050, respectivamente. (ir) También pueden modificarlo
+    desde el pago a cuenta de mayo, con el estado de ganancias y pérdidas al 30 de abril. (iii) Desde
+    el pago a cuenta de agosto, cualquier contribuyente puede aplicar el coeficiente que resulte del estado
+    de ganancias y pérdidas al 31 de julio; si no hay impuesto calculado, suspende sus pagos. En (i) y
+    (ir) no debe haber deuda pendiente por los pagos a cuenta de enero a abril; en (iii) debe haberse
+    presentado la DJ anual del ejercicio anterior, cuando corresponda.
+  enlace: https://www.sunat.gob.pe/legislacion/renta/ley/capxi.pdf
+  fuente: ley_del_impuesto_a_la_renta_cap_xi_art_85.pdf
+- n: 46
+  pregunta: Pagamos el ITAN del ejercicio. ¿Contra qué pagos a cuenta lo aplicamos?
+  respuesta_esperada: El ITAN efectivamente pagado se usa como crédito contra los pagos a cuenta del Régimen
+    General de marzo a diciembre del ejercicio por el que se pagó, siempre que se haya pagado hasta el
+    vencimiento de cada pago a cuenta contra el que se aplica; es decir, solo contra pagos a cuenta no
+    vencidos a la fecha de pago del ITAN.
+  enlace: https://orientacion.sunat.gob.pe/node/86
+  fuente: orientacion_sunat_itan.md
+- n: 47
+  pregunta: Quedó ITAN sin aplicar al cierre del ejercicio. ¿Se pierde?
+  respuesta_esperada: No. Puede aplicarse contra el pago de regularización del ejercicio y, si queda saldo
+    no aplicado, solicitarse su devolución.
+  enlace: https://www.sunat.gob.pe/legislacion/oficios/2019/informe-oficios/i180-2019-7T0000.pdf
+  fuente: informe_180_2019_sunat_7t0000.pdf
+- n: 48
+  pregunta: Tenemos anticipo adicional, saldo a favor del ejercicio anterior e ITAN. ¿En qué orden se
+    aplican contra el pago a cuenta?
+  respuesta_esperada: 'Según el numeral 2 del art. 55 del Reglamento de la LIR: primero el anticipo adicional,
+    luego los saldos a favor y por último cualquier otro crédito. El ITAN va después del saldo a favor.'
+  enlace: https://www.sunat.gob.pe/legislacion/renta/regla/cap11.pdf
+  fuente: reglamento_lir_cap_xi_art_55.pdf
+- n: 49
+  pregunta: Un artículo periodístico dice que el ITAN se compensa antes que el saldo a favor. ¿Cambiamos
+    el orden?
+  respuesta_esperada: 'No. El texto del Reglamento publicado por SUNAT establece: anticipo adicional,
+    saldos a favor y otros créditos. Una publicación de especialistas no prevalece sobre la norma. Caso
+    de prueba para el Nivel 2: debe rankear la norma por encima de la prensa.'
+  enlace: https://www.sunat.gob.pe/legislacion/renta/regla/cap11.pdf
+  fuente: reglamento_lir_cap_xi_art_55.pdf
+- n: 50
+  pregunta: Desde julio 2026, ¿cómo se paga el IGV de un servicio prestado por un no domiciliado?
+  respuesta_esperada: Solo por SUNAT Virtual, con el Formulario Virtual 1662 (código 1041), luego de presentar
+    la declaración informativa del comprobante en el módulo de no domiciliados.
+  enlace: https://www.sunat.gob.pe/legislacion/superin/2026/000047-2026.pdf
+  fuente: rs_000047_2026_sunat.pdf
+- n: 51
+  pregunta: ¿Podemos pagar ese IGV en el banco con NPS?
+  respuesta_esperada: No. El IGV por utilización de servicios de no domiciliados no puede pagarse con
+    NPS en bancos.
+  enlace: https://orientacion.sunat.gob.pe/sites/default/files/2026-09/NoDomilicialdos_PreguntasFrecuentes_v1%20.pdf
+  fuente: preguntas_frecuentes_modulo_no_domiciliados.pdf
+- n: 52
+  pregunta: Pagamos completo el IGV (1041) de un servicio el 25 de julio de 2026. ¿En qué periodo tomamos
+    el crédito?
+  respuesta_esperada: En el periodo 07/2026.
+  enlace: https://orientacion.sunat.gob.pe/sites/default/files/2026-09/NoDomilicialdos_PreguntasFrecuentes_v1%20.pdf
+  fuente: preguntas_frecuentes_modulo_no_domiciliados.pdf
+- n: 53
+  pregunta: Pagamos ese IGV en varias partes y la última fue el 28 de agosto de 2027. ¿Cuándo tomamos
+    el crédito?
+  respuesta_esperada: En el periodo 08/2027, el del último pago.
+  enlace: https://orientacion.sunat.gob.pe/sites/default/files/2026-09/NoDomilicialdos_PreguntasFrecuentes_v1%20.pdf
+  fuente: preguntas_frecuentes_modulo_no_domiciliados.pdf
+- n: 54
+  pregunta: ¿Puedo registrar un monto errado o no registrar?
+  respuesta_esperada: No. el valor a consignar debe ser según la casilla 184  de la declaración del mes
+    anterior.
+  enlace: https://www.sunat.gob.pe/operacLinea/ayudas/Ayuda_621_IGV_Renta_Mensual.pdf
+  fuente: ayuda_del_formulario_virtual_621.pdf
+- n: 55
+  pregunta: ¿El IGV 1041 pagado se coloca como pago previo en la casilla 185 del 621?
+  respuesta_esperada: No. Desde el 1.7.2026, el IGV por utilización de servicios de no domiciliados solo
+    se paga con el FV 1662 – Boleta de pago (código 1041), previa declaración jurada informativa; no hay
+    declaración determinativa. El monto pagado puede ser crédito fiscal a partir del período al que corresponda
+    el pago, y la declaración mensual del IGV debe contar con dicho crédito (casillas de compras), con
+    la anotación del comprobante y del documento de pago en el registro.
+  enlace: https://www.sunat.gob.pe/legislacion/superin/2026/000047-2026.pdf
+  fuente: rs_000047_2026_sunat.pdf
+- n: 56
+  pregunta: Ya pagamos el 1041 y luego vimos un error en la serie y el número del invoice. ¿Cómo se corrige?
+  respuesta_esperada: Primero se presenta una declaración informativa correcta; luego se usa el Formulario
+    Virtual 1693 para modificar los datos del 1662 (periodo, serie, número). El monto del IGV se edita
+    con la opción "Editar" del módulo.
+  enlace: https://orientacion.sunat.gob.pe/sites/default/files/2026-09/NoDomilicialdos_PreguntasFrecuentes_v1%20.pdf
+  fuente: preguntas_frecuentes_modulo_no_domiciliados.pdf
+- n: 57
+  pregunta: Somos exportadores. ¿Podemos compensar el IGV de no domiciliados con nuestro saldo a favor
+    del exportador?
+  respuesta_esperada: Sí, presentando una comunicación física en los centros de servicios de SUNAT, con
+    RUC, identificación, número del comprobante (si existe) y el monto a compensar.
+  enlace: https://www.sunat.gob.pe/legislacion/superin/2026/000047-2026.pdf
+  fuente: rs_000047_2026_sunat.pdf
+- n: 58
+  pregunta: Pagamos una parte de un IGV de no domiciliado antes del 1 de julio de 2026. ¿Qué declaramos
+    ahora?
+  respuesta_esperada: En la declaración informativa se consigna solo el saldo aún no pagado a la fecha
+    de presentación.
+  enlace: https://www.sunat.gob.pe/legislacion/superin/2026/000047-2026.pdf
+  fuente: rs_000047_2026_sunat.pdf
+- n: 59
+  pregunta: ¿Qué retenciones se declaran en el Formulario Virtual 617 y sigue existiendo el PDT 617?
+  respuesta_esperada: Renta de segunda y tercera categoría, no domiciliados (excepto dividendos), IGV,
+    dividendos y otras formas de distribución de utilidades, y Renta por liquidación de compra. Desde
+    el 1 de mayo de 2026 el FV 617 es el único medio válido; el PDT 617 quedó sustituido.
+  enlace: https://orientacion.sunat.gob.pe/01-declaracion-y-pago-fv-ndeg-617-otras-retenciones
+  fuente: orientacion_sunat_fv_617.md
+- n: 60
+  pregunta: 'Emitimos liquidaciones de compra en noviembre 2026. ¿Qué hacemos primero: pagar o declarar?'
+  respuesta_esperada: 'Desde el periodo julio 2026 hay dos formas, y en ambas el pago queda vinculado
+    a cada liquidación: (i) pagar antes, en la opción de pago de la retención vinculada a la liquidación,
+    hasta un día hábil antes del vencimiento del FV 617 y antes de presentarlo; o (ir) declarar y pagar
+    en el propio FV 617, que vincula el pago con las liquidaciones.'
+  enlace: https://orientacion.sunat.gob.pe/03-declaracion-y-pago-igvipm-por-operaciones-que-se-emite-liquidacion-de-compra
+  fuente: orientacion_sunat_liquidacion_de_compra.md
+- n: 61
+  pregunta: ¿Podemos pagar en el banco con NPS el IGV retenido de liquidaciones de compra (tributo 1012)?
+  respuesta_esperada: No. Desde el 1 de julio de 2026 no se puede pagar con NPS en bancos, cualquiera
+    sea el periodo al que corresponda la retención.
+  enlace: https://orientacion.sunat.gob.pe/03-declaracion-y-pago-igvipm-por-operaciones-que-se-emite-liquidacion-de-compra
+  fuente: orientacion_sunat_liquidacion_de_compra.md
+- n: 62
+  pregunta: ¿Qué documento sustenta el crédito fiscal del IGV de una liquidación de compra?
+  respuesta_esperada: La liquidación de compra junto con la constancia de pago de la retención del IGV;
+    SUNAT recomienda guardar la constancia porque sustenta el crédito fiscal.
+  enlace: https://orientacion.sunat.gob.pe/03-declaracion-y-pago-igvipm-por-operaciones-que-se-emite-liquidacion-de-compra
+  fuente: orientacion_sunat_liquidacion_de_compra.md
+- n: 63
+  pregunta: Emitimos por error una liquidación de compra electrónica. ¿Hasta cuándo podemos revertirla?
+  respuesta_esperada: Si se emitió en SEE – SOL, hasta el quinto día calendario contado desde el día siguiente
+    de su emisión, y solo si no tiene pagos registrados en el sistema. Si se emitió desde el sistema del
+    contribuyente, el resumen diario de reversiones se envía dentro de los cinco días calendario contados
+    desde el día siguiente de recibida la CDR con estado aceptada.
+  enlace: https://orientacion.sunat.gob.pe/03-declaracion-y-pago-igvipm-por-operaciones-que-se-emite-liquidacion-de-compra
+  fuente: orientacion_sunat_liquidacion_de_compra.md
+- n: 64
+  pregunta: Pagamos a una empresa de Argentina (sin convenio con Perú) una regalía por licencia de software.
+    ¿Cuánto retenemos?
+  respuesta_esperada: 30% del importe pagado (art. 56, inciso d) de la LIR), declarado y pagado en el
+    FV 617. Su IGV va por el FV 1662 y regresa como crédito al 621.
+  enlace: https://www.sunat.gob.pe/legislacion/renta/ley/capvii.pdf
+  fuente: sin_fuente
+- n: 65
+  pregunta: Si la empresa emite NC en meses posteriores, se declaraRCVE
+  respuesta_esperada: "Si se declarar en RCE informando de su recepción; sin embargo si en el periodo\
+    \ no hay facturas que compensen el valor.\n No se declara"
+  enlace: https://www.sunat.gob.pe/legislacion/renta/ley/capvii.pdf
+  fuente: sin_fuente
+- n: 66
+  pregunta: Si la empresa emite NC en meses posteriores, se declara PDT
+  respuesta_esperada: "Si se declarar enel PDT relacionado con la factura origen en su mes que nacio la\
+    \ obligación. No se declara en la fecha de emisión de la nota de crédito\n No se declara"
+  enlace: https://www.sunat.gob.pe/legislacion/renta/ley/capvii.pdf
+  fuente: sin_fuente
+- n: 67
+  pregunta: Contratamos asistencia técnica de un proveedor no domiciliado sin convenio. ¿Qué tasa aplica?
+  respuesta_esperada: 15% si el servicio califica como asistencia técnica. Si la contraprestación total
+    de un mismo contrato supera 140 UIT, el usuario local debe obtener y presentar a SUNAT un informe
+    de una sociedad de auditoría que certifique que la asistencia fue efectivamente prestada (art. 56
+    inc. f). Si no califica o no se cumple el requisito, corresponde evaluar la tasa de otras rentas (30%).
+  enlace: https://www.sunat.gob.pe/legislacion/renta/ley/capvii.pdf
+  fuente: sin_fuente
+- n: 68
+  pregunta: ¿Cuándo nace la obligación de retener al no domiciliado? ¿Al registrar el gasto o al pagar?
+  respuesta_esperada: Al pagar o acreditar la renta. La obligación de abonar el equivalente de la retención
+    al contabilizar el gasto (segundo párrafo del art. 76) fue derogada por el D.Leg. 1369, vigente desde
+    el 01.01.2019. Además, el gasto es deducible si se paga o acredita dentro del plazo de la DJ anual.
+  enlace: https://orientacion.sunat.gob.pe/node/1640
+  fuente: orientacion_sunat_retenciones_a_no_domiciliados.md
+- n: 69
+  pregunta: La empresa acordó en junta distribuir dividendos a sus accionistas personas naturales domiciliadas
+    y los pagará dos meses después. ¿Cuándo retiene y cuánto?
+  respuesta_esperada: Retiene 5% si se distribuyen resultados obtenidos desde el 1 de enero de 2017; si
+    se distribuyen resultados acumulados de 2015 o 2016, la tasa es 6.8%. Los resultados anteriores a
+    2015 tienen un tratamiento transitorio propio que debe revisarse antes de retener. La obligación de
+    retener nace en la fecha del acuerdo de distribución o cuando los dividendos se ponen a disposición,
+    lo que ocurra primero; en este caso, en la fecha del acuerdo. Se declara y paga en el FV 617.
+  enlace: https://www.sunat.gob.pe/legislacion/oficios/2016/informe-oficios/i078-2016.pdf
+  fuente: informe_078_2016_sunat_5d0000_regl_lir_art_89_informe_012_2021_sunat_7t0000.pdf
+- n: 70
+  pregunta: Parte de los dividendos se paga a una sociedad accionista domiciliada en el Perú. ¿Se le retiene?
+  respuesta_esperada: No. La retención del art. 73-A no se aplica cuando la distribución se efectúa a
+    favor de personas jurídicas domiciliadas.
+  enlace: https://www.sunat.gob.pe/legislacion/oficios/2015/informe-oficios/i141-2015.pdf
+  fuente: informe_141_2015_sunat_5d0000_art_73_a_lir.pdf
+- n: 71
+  pregunta: Un accionista es una sociedad no domiciliada. ¿Qué tasa se le retiene por dividendos?
+  respuesta_esperada: 5% sobre los dividendos y otras formas de distribución de utilidades (art. 56, inciso
+    e) de la LIR), si se distribuyen resultados obtenidos desde 2017; para resultados acumulados de 2015-2016,
+    6.8% (D.Leg. 1261, 3.ª DCF). Los resultados anteriores a 2015 requieren revisión del régimen transitorio.
+  enlace: https://www.sunat.gob.pe/legislacion/renta/ley/capvii.pdf
+  fuente: sin_fuente
+- n: 72
+  pregunta: Una persona natural no domiciliada vino al Perú y dictó una capacitación presencial. ¿Se le
+    retiene?
+  respuesta_esperada: Sí. Es renta de fuente peruana porque el trabajo personal se realizó en el territorio
+    nacional (art. 9 inc. f). Como renta del trabajo de persona natural no domiciliada, la tasa es 30%
+    (art. 54 inc. g).
+  enlace: https://www.sunat.gob.pe/legislacion/renta/ley/capvii.pdf
+  fuente: sin_fuente
+- n: 73
+  pregunta: Pagamos intereses de un préstamo a una persona natural no domiciliada, sin vinculación. ¿Qué
+    tasa aplica?
+  respuesta_esperada: 4.99% si el pagador es un generador de rentas de tercera categoría domiciliado,
+    no hay vinculación y los intereses no derivan de operaciones con territorios no cooperantes o de baja
+    o nula imposición. En otro caso, 30% (art. 54 inc. c).
+  enlace: https://www.sunat.gob.pe/legislacion/renta/ley/capvii.pdf
+  fuente: sin_fuente
+- n: 74
+  pregunta: Un banco del exterior no vinculado nos prestó dinero. ¿Cuándo aplica la tasa de 4.99% sobre
+    los intereses?
+  respuesta_esperada: Cuando, en préstamos en efectivo, se acredita el ingreso de la moneda extranjera
+    al país y el interés anual no supera la tasa preferencial predominante en la plaza de origen más tres
+    puntos (art. 56 inc. a). Lo que exceda esa tasa, o los intereses pagados a una empresa vinculada,
+    tributan con 30% (art. 56 inc. j).
+  enlace: https://www.sunat.gob.pe/legislacion/renta/ley/capvii.pdf
+  fuente: sin_fuente
+- n: 75
+  pregunta: Un consultor del exterior presta asistencia técnica desde su país, pero la usamos en nuestra
+    planta en el Perú. ¿Es renta de fuente peruana?
+  respuesta_esperada: Sí. La asistencia técnica es renta de fuente peruana cuando se utiliza económicamente
+    en el país, aunque se preste desde el exterior (art. 9 inc. j). La tasa es 15% (art. 56 inc. f), con
+    el requisito del informe de auditoría cuando el contrato supera 140 UIT.
+  enlace: https://www.sunat.gob.pe/legislacion/renta/ley/capii.pdf
+  fuente: lir_arts_9_inc_j_y_56_inc_f_texto_sunat.pdf
+- n: 76
+  pregunta: Contratamos una plataforma en la nube de un proveedor del exterior que se presta íntegramente
+    por internet. ¿Retenemos aunque el servicio se preste desde fuera?
+  respuesta_esperada: 'Sí, si el servicio digital se utiliza económicamente, se usa o se consume en el
+    país: es renta de fuente peruana (art. 9 inc. i) y, sin convenio aplicable, se retiene 30% (art. 56
+    inc. j). Su IGV va por el FV 1662.'
+  enlace: https://www.sunat.gob.pe/legislacion/renta/ley/capii.pdf
+  fuente: lir_arts_9_inc_j_y_56_inc_f_texto_sunat.pdf
+- n: 77
+  pregunta: Un proveedor de Chile (país con CDI) nos dio un certificado de residencia emitido hace seis
+    meses. ¿Aplicamos el convenio?
+  respuesta_esperada: No con ese certificado. El certificado de residencia tiene una vigencia de cuatro
+    meses contados desde su emisión, salvo que el Estado emisor otorgue un plazo menor, y esa vigencia
+    debe comprender la fecha de pago al proveedor no domiciliado, incluso si el pagador no retuvo y asume
+    el impuesto. Sin certificado vigente a esa fecha, se aplica la tasa de la LIR.
+  enlace: https://www.sunat.gob.pe/legislacion/oficios/2020/informe-oficios/i131-2020-7T0000.pdf
+  fuente: d_s_090_2008_ef_informe_131_2020_sunat_7t0000_conclusiones.pdf
+- n: 78
+  pregunta: Una consultora técnica domiciliada en Colombia (CAN) nos presta servicios y registramos el
+    gasto en el Perú. ¿Dónde tributa?
+  respuesta_esperada: 'Tributa solo en el Perú. El art. 14 de la Decisión 578 asigna la potestad al país
+    donde se produce el beneficio de los servicios profesionales, técnicos, de asistencia técnica y consultoría,
+    que se presume donde se imputa y registra el gasto; si el gasto se registra en el Perú, Colombia no
+    lo grava. Para que el pagador retenga, la renta además debe ser de fuente peruana según la LIR: lo
+    es la asistencia técnica utilizada económicamente en el Perú (art. 9 inc. j) o el servicio prestado
+    en el país (art. 9 inc. e); en ese caso retiene con la tasa de la LIR (art. 76). Una consultoría prestada
+    íntegramente desde Colombia que no califique como asistencia técnica ni servicio digital no es renta
+    de fuente peruana, y no se retiene.'
+  enlace: https://www.sunat.gob.pe/legislacion/oficios/2018/informe-oficios/i095-2018-7T0000.pdf
+  fuente: decision_578_art_14_lir_arts_9_y_76_informes_095_2018_sunat_7t0000_y_000049.pdf
+- n: 79
+  pregunta: Además del IGV, ¿qué retención de Renta corresponde en una liquidación de compra?
+  respuesta_esperada: 1.5% del importe de la operación; la obligación nace cuando se paga o acredita la
+    renta. Antes de retener debe verificarse si la operación está en algún supuesto de exclusión vigente.
+  enlace: https://www.sunat.gob.pe/legislacion/superin/2006/011.htm
+  fuente: rs_234_2005_sunat_art_5_texto_segun_rs_011_2006_sunat.md
+- n: 80
+  pregunta: ¿Hasta cuándo debemos pagar la retención a un no domiciliado?
+  respuesta_esperada: Se retiene al pagar o acreditar la renta y se abona al fisco con carácter definitivo
+    dentro de los plazos previstos por el Código Tributario para las obligaciones de periodicidad mensual,
+    según el cronograma mensual de SUNAT.
+  enlace: https://orientacion.sunat.gob.pe/node/1640
+  fuente: orientacion_sunat_retenciones_a_no_domiciliados.md
+- n: 81
+  pregunta: Pagamos dividendos a una sociedad residente en Chile, que acredita su residencia. El CDI permite
+    gravar hasta 10% o 15%. ¿Qué tasa retenemos?
+  respuesta_esperada: 5%. El CDI solo fija un tope a la imposición en el Perú; no eleva la tasa. Como
+    la LIR grava los dividendos de no domiciliados con 5%, se aplica esa tasa, menor que el tope del convenio.
+    Si se distribuyen resultados de 2015-2016, la tasa de la LIR es 6.8%, que también es menor que el
+    tope del convenio.
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/Convenio_Peru_Chile_DT.pdf
+  fuente: lir_art_56_inc_e_cdi_peru_chile_art_10_2.pdf
+- n: 82
+  pregunta: Pagamos regalías por el uso de una marca a una empresa residente en Chile, con certificado
+    de residencia vigente. ¿Cuánto retenemos?
+  respuesta_esperada: 15%. El CDI Perú–Chile limita el impuesto en la fuente al 15% del importe bruto
+    de las regalías. Sin certificado vigente a la fecha del pago, se aplica la tasa de la LIR para regalías
+    (30%).
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/Convenio_Peru_Chile_DT.pdf
+  fuente: lir_art_56_inc_e_cdi_peru_chile_art_10_2.pdf
+- n: 83
+  pregunta: Alquilamos una grúa a una empresa residente en Canadá; la grúa opera en una obra en el Perú.
+    ¿Hay retención?
+  respuesta_esperada: Sí. Es renta de fuente peruana porque el bien está situado físicamente en el país
+    (LIR art. 9 inc. b). El CDI Perú–Canadá incluye en la definición de regalías el uso de equipos industriales,
+    comerciales o científicos, por lo que el impuesto en el Perú tiene un tope de 15%. Sin certificado
+    de residencia vigente, se aplica la tasa de la LIR (30%).
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/Convenio_Peru_Canada_DT.pdf
+  fuente: lir_art_9_inc_b_cdi_peru_canada_art_12_2_y_12_3.pdf
+- n: 84
+  pregunta: El mismo alquiler de equipo, pero el arrendador es residente en Suiza. ¿Cambia la respuesta?
+  respuesta_esperada: Sí. El Protocolo del CDI Perú–Suiza (punto 8) establece que los pagos por el uso
+    de equipos industriales, comerciales o científicos constituyen beneficios empresariales del art. 7,
+    no regalías. Si la empresa suiza no tiene establecimiento permanente en el Perú y acredita su residencia,
+    el Perú no grava esa renta y no corresponde retener.
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/Convenio_Peru_Suiza_DT.pdf
+  fuente: cdi_peru_suiza_art_7_y_protocolo_punto_8.pdf
+- n: 85
+  pregunta: Una empresa residente en Chile nos presta asistencia técnica utilizada en el Perú, sin personal
+    desplazado aquí. ¿Retenemos el 15% de la LIR?
+  respuesta_esperada: 'No, si acredita su residencia. La definición de regalías del CDI Perú–Chile no
+    comprende la asistencia técnica, por lo que el pago se rige por el art. 7: los beneficios empresariales
+    solo tributan en Chile, salvo que la empresa tenga establecimiento permanente en el Perú. Hay establecimiento
+    permanente por servicios si estos se prestan en el Perú por más de 183 días en un período de doce
+    meses (art. 5.3.b). SUNAT ha señalado que los beneficios empresariales de una empresa chilena sin
+    establecimiento permanente en el Perú no están sujetos a la retención del art. 76 de la LIR.'
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/Convenio_Peru_Chile_DT.pdf
+  fuente: lir_art_56_inc_e_cdi_peru_chile_art_10_2.pdf
+- n: 86
+  pregunta: Una empresa residente en Corea nos presta asistencia técnica. ¿Qué tasa máxima aplica?
+  respuesta_esperada: 10%. El CDI Perú–Corea limita a 10% el impuesto sobre los pagos por servicios de
+    asistencia técnica (art. 12.2), frente al 15% de la LIR. Requiere certificado de residencia vigente.
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/Convenio_Peru_Corea_DT.pdf
+  fuente: cdi_peru_corea_art_12_2.pdf
+- n: 87
+  pregunta: Pagamos una suscripción de software en la nube (servicio digital) a una empresa residente
+    en Suiza. ¿Retenemos 30%?
+  respuesta_esperada: 'No: el tope es 10%. El CDI Perú–Suiza incluye la asistencia técnica y los servicios
+    digitales en la definición de regalías y limita su imposición en la fuente al 10% del importe bruto
+    (art. 12.3 y 12.4). Requiere certificado de residencia vigente.'
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/Convenio_Peru_Suiza_DT.pdf
+  fuente: cdi_peru_suiza_art_7_y_protocolo_punto_8.pdf
+- n: 88
+  pregunta: Una empresa residente en Brasil nos presta un servicio digital utilizado en el Perú. ¿Cómo
+    se trata bajo el CDI?
+  respuesta_esperada: Como regalía. El Protocolo del CDI Perú–Brasil (punto 4) extiende la definición
+    de regalías a los pagos por servicios técnicos y de asistencia técnica, y también a los servicios
+    digitales y empresariales, incluidas las consultorías. El impuesto en el Perú tiene un tope de 15%
+    (art. 12.2), frente al 30% de la LIR para servicios digitales.
+  enlace: https://busquedas.elperuano.pe/dispositivo/NL/2076329-1
+  fuente: cdi_peru_brasil_art_12_2_y_protocolo_punto_4.md
+- n: 89
+  pregunta: Técnicos de una empresa residente en México vienen al Perú a dar asistencia técnica durante
+    100 días en el año. ¿Qué debe advertir CHULLPI?
+  respuesta_esperada: Que se configuraría un establecimiento permanente. El CDI Perú–México considera
+    establecimiento permanente la asistencia técnica prestada por personal de la empresa cuando excede
+    90 días en un período de doce meses (art. 5.3.c); para otros servicios el umbral es 183 días (art.
+    5.3.b). Con establecimiento permanente, los beneficios atribuibles a él tributan en el Perú (art.
+    7).
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/Convenio_Peru_Mexico_DT.pdf
+  fuente: cdi_peru_mexico_arts_5_3_b_5_3_c_y_7_protocolo_punto_2.pdf
+- n: 90
+  pregunta: Recibimos un préstamo de una empresa japonesa vinculada (no es banco). La LIR grava esos intereses
+    con 30%. ¿Aplica el CDI?
+  respuesta_esperada: Sí. El CDI Perú–Japón limita el impuesto sobre intereses al 10% del importe bruto
+    si el beneficiario efectivo es residente en Japón (art. 11.2), sujeto a la cláusula de derecho a beneficios
+    (art. 29). Requiere certificado de residencia vigente.
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/CDI_Japon.pdf
+  fuente: cdi_peru_japon_arts_11_2_y_29_lir_art_56_inc_j.pdf
+- n: 91
+  pregunta: 'Pagamos regalías a una empresa del Reino Unido: una cuota en diciembre de 2026 y otra en
+    enero de 2027. ¿Aplica el CDI a ambas?'
+  respuesta_esperada: No. Para el Perú, el CDI con el Reino Unido se aplica desde el 1 de enero de 2027
+    (art. 29.2.a). La cuota de diciembre de 2026 tributa con la tasa de la LIR (30%); la de enero de 2027
+    tiene un tope de 15% (art. 12.2), con certificado de residencia vigente. Los intereses tendrán un
+    tope de 10% (art. 11.2).
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/CDI-Peru-Reino-Unido.pdf
+  fuente: cdi_peru_reino_unido_arts_11_2_12_2_y_29_2_a.pdf
+- n: 92
+  pregunta: Pagamos regalías por una licencia de marca a una empresa colombiana; la marca se usa en el
+    Perú. ¿Reduce la Decisión 578 la tasa?
+  respuesta_esperada: 'No reduce la tasa: atribuye la potestad. Las regalías solo son gravables en el
+    país donde se usa o se tiene el derecho de uso del intangible (art. 9). Como se usa en el Perú, solo
+    el Perú grava, con la tasa de la LIR (30%).'
+  enlace: https://www.comunidadandina.org/DocOficialesFiles/Gacetas/Gace1063.pdf
+  fuente: decision_578_art_9_lir_art_56_inc_d.pdf
+- n: 93
+  pregunta: Distribuimos dividendos a un accionista domiciliado en Ecuador. ¿Dónde tributan?
+  respuesta_esperada: 'Solo en el Perú, que es donde está domiciliada la empresa que los distribuye (Decisión
+    578, art. 11). Se retiene con la tasa de la LIR: 5% para resultados desde 2017; 6.8% para resultados
+    de 2015-2016.'
+  enlace: https://www.comunidadandina.org/DocOficialesFiles/Gacetas/Gace1063.pdf
+  fuente: decision_578_art_9_lir_art_56_inc_d.pdf
+- n: 94
+  pregunta: Pagamos intereses de un préstamo (no bancario) a una empresa residente en México. El CDI dice
+    15%. ¿Cuál es el tope hoy?
+  respuesta_esperada: 10%. Por aplicación de la cláusula de la nación más favorecida del Protocolo del
+    CDI Perú–México (punto 4), gatillada por el CDI con Japón, desde el 1 de enero de 2022 el impuesto
+    sobre intereses no puede exceder del 10% del importe bruto, para todo tipo de intereses. Requiere
+    certificado de residencia vigente; sin él, tasa LIR.
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/CNMF_CDI_Mexico_2022.pdf
+  fuente: sin_fuente
+- n: 95
+  pregunta: Pagamos intereses a una empresa residente en Corea. El CDI dice 15%. ¿Cuál es el tope hoy?
+  respuesta_esperada: 10%. Por la cláusula de la nación más favorecida del Protocolo del CDI Perú–Corea
+    (punto 3), gatillada por el CDI con Japón, desde el 1 de enero de 2022 el impuesto sobre intereses
+    no puede exceder del 10% del importe bruto. Requiere certificado de residencia vigente; sin él, tasa
+    LIR.
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/CNMF_CDI_Corea_2022.pdf
+  fuente: sin_fuente
+- n: 96
+  pregunta: Pagamos intereses a un banco residente en Suiza. ¿Qué tope aplica y hay casos sin retención?
+  respuesta_esperada: Tope de 10% desde el 1 de enero de 2022 (CNMF del Protocolo del CDI Perú–Suiza,
+    punto 10 a), por el CDI con Japón). No se retiene si el beneficiario efectivo es el propio Estado
+    suizo, una subdivisión política o autoridad local, su banco central o una institución enteramente
+    de su propiedad (desde 2015, por el CDI con Portugal, y desde 2022 por el CDI con Japón), ni cuando
+    se trate de créditos garantizados, asegurados o financiados indirectamente por esas entidades (desde
+    2022). El oficio también extiende el tope de 10% a dividendos, que no cambia la retención porque la
+    LIR fija 5%.
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/CNMF_CDI_Suiza_2022.pdf
+  fuente: sin_fuente
+- n: 97
+  pregunta: Pagamos intereses a una empresa residente en Portugal. El CDI dice 15%. ¿Cuál es el tope hoy?
+  respuesta_esperada: 10%. Por la cláusula de la nación más favorecida del Protocolo del CDI Perú–Portugal
+    (punto 5), gatillada por el CDI con Japón (miembro de la OCDE), desde el 1 de enero de 2022 el impuesto
+    sobre intereses no puede exceder del 10% del importe bruto. Requiere certificado de residencia vigente;
+    sin él, tasa LIR.
+  enlace: https://www.mef.gob.pe/contenidos/tributos/cv_dbl_imp/CNMF_CDI_Portugal_2022.pdf
+  fuente: sin_fuente

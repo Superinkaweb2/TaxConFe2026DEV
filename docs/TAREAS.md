@@ -64,6 +64,11 @@ Las tareas detalladas de cada día las redacta Claude (con los formatos reales d
 - **T4.10 Chunker del Código Tributario y reingesta (código listo; reingesta pendiente):** corrige el detector/chunker del Código Tributario, admite metadatos opcionales, registra fichas locales y audita en simulación el antes/después sobre `corpus/oficial`. En esta tarea NO se ingestó ni se escribió en la base: la reingesta se ejecutará como paso aparte con `ingestar_corpus.py`.
 - **T4.11 Descarga de fuentes bloqueadas (403):** reintenta únicamente las fuentes sin archivo con cabeceras completas de navegador y cookies de la portada. Si persiste el 403 en un dominio permitido, usa Playwright opcional con el Edge instalado (`msedge`, headless, 60 s), reutilizando un solo navegador para guardar PDFs o extraer texto visible. Incluye tests sin red y ejecución real con informe de descargas y fallos; no ingesta ni escribe en la base.
 - **T4.12 Reingesta limpia del corpus oficial:** `ingestar_corpus.py --reiniciar-oficial` pide escribir `SI`, borra solo fuentes y chunks con `es_prueba=false` conservando el corpus de prueba y `consulta_ia`, y luego ingesta la ruta indicada. Omite fuentes con `verificado: false`, muestra progreso por fuente y termina con una tabla de ingestadas, chunks por fuente, omitidas con motivo, fallidas y tiempo total. Incluye tests con la base de prueba; no ejecuta la reingesta de desarrollo.
-- **T5.1 Asistente conversacional:** modo conversación con el LLM, sin listas de frases.
-- **T5.2 Pruebas contra el Excel del gerente:** evalúa el asistente con la batería real de consultas.
-- **T5.3 Diseño del chat:** define la experiencia del chat y sus estados.
+
+## DÍA 5 — Recuperación y chat
+
+- **T5.1 Recuperación y medición:** copia a `backend/app/tests/excel_gerente.yaml` las filas «Verificada en fuente oficial» de la hoja «Batería» con pregunta, respuesta esperada, enlace y la fuente ingestada que corresponda (o `sin_fuente`). `scripts/evaluar_excel.py` mide solo la recuperación real, sin LLM, e informa posición de la fuente esperada, porcentaje de aciertos y fallos. Corrige la selección para recortar por relevancia, dejando el nivel solo para ordenar la presentación y detectar conflictos; admite `vigente_desde` opcional y no marca conflicto en una abstención. Informes en `logs/evaluar_excel_antes.txt` y `logs/evaluar_excel_despues.txt`.
+- **T5.2 Calidad de la redacción y modelo**
+- **T5.3 Modo conversación**
+- **T5.4 Diseño del chat**
+

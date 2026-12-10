@@ -238,6 +238,37 @@ def test_conflicto_muestra_ambas_posturas_y_niveles_sin_nivel_cinco() -> None:
     asyncio.run(run())
 
 
+def test_abstencion_no_marca_conflicto_aunque_haya_posturas() -> None:
+    async def run() -> None:
+        await asegurar_corpus_prueba()
+        engine = engine_rag()
+        try:
+            recuperacion = await recuperar(
+                engine, PREGUNTA_PODA, FECHA, FakeEmbeddingProvider()
+            )
+            assert recuperacion.conflicto is True
+            salida = {
+                "respuesta": "No hay evidencia suficiente para decidir.",
+                "citas": [],
+                "conflicto": True,
+                "sin_evidencia": True,
+            }
+            resultado = await responder(
+                PREGUNTA_PODA,
+                FECHA,
+                ProveedoresRAG(FakeLLMProvider([salida]), FakeEmbeddingProvider()),
+                engine,
+            )
+            assert resultado["abstencion"] is True
+            assert resultado["motivo_abstencion"] == "EVIDENCIA_BAJA"
+            assert resultado["conflicto"] is False
+            assert resultado["citas"] == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
 def test_guion_fake_abstencion_produce_abstencion() -> None:
     async def run() -> None:
         await asegurar_corpus_prueba()
