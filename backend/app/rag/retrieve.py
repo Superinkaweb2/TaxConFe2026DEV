@@ -169,10 +169,31 @@ def _vigente(fragmento: Fragmento, fecha: date) -> bool:
 
 
 def _seleccionar_para_contexto(
-    fragmentos: list[Fragmento], limite: int = 8
+    fragmentos: list[Fragmento], limite: int = 8, max_por_fuente: int = 1
 ) -> list[Fragmento]:
-    """Recorta por relevancia; el nivel solo ordena la presentación."""
-    mejores = sorted(fragmentos, key=lambda item: (-item.score, item.id))[:limite]
+    """Recorta por relevancia y limita fragmentos por fuente para diversificar."""
+    ordenados = sorted(fragmentos, key=lambda item: (-item.score, item.id))
+    mejores: list[Fragmento] = []
+    elegidos: set[int] = set()
+    por_fuente: dict[UUID, int] = {}
+    for fragmento in ordenados:
+        if len(mejores) >= limite:
+            break
+        if por_fuente.get(fragmento.fuente_id, 0) >= max_por_fuente:
+            continue
+        mejores.append(fragmento)
+        elegidos.add(fragmento.id)
+        por_fuente[fragmento.fuente_id] = (
+            por_fuente.get(fragmento.fuente_id, 0) + 1
+        )
+    if len(mejores) < limite:
+        # Si la diversidad no llena el cupo, se completa con los siguientes.
+        for fragmento in ordenados:
+            if len(mejores) >= limite:
+                break
+            if fragmento.id not in elegidos:
+                mejores.append(fragmento)
+                elegidos.add(fragmento.id)
     return [
         replace(fragmento, fragmento_id=f"F{indice}")
         for indice, fragmento in enumerate(

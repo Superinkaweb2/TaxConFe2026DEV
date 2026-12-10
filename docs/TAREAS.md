@@ -68,7 +68,8 @@ Las tareas detalladas de cada día las redacta Claude (con los formatos reales d
 ## DÍA 5 — Recuperación y chat
 
 - **T5.1 Recuperación y medición:** copia a `backend/app/tests/excel_gerente.yaml` las filas «Verificada en fuente oficial» de la hoja «Batería» con pregunta, respuesta esperada, enlace y la fuente ingestada que corresponda (o `sin_fuente`). `scripts/evaluar_excel.py` mide solo la recuperación real, sin LLM, e informa posición de la fuente esperada, porcentaje de aciertos y fallos. Corrige la selección para recortar por relevancia, dejando el nivel solo para ordenar la presentación y detectar conflictos; admite `vigente_desde` opcional y no marca conflicto en una abstención. Informes en `logs/evaluar_excel_antes.txt` y `logs/evaluar_excel_despues.txt`.
-- **T5.2 Calidad de la redacción y modelo**
-- **T5.3 Modo conversación**
-- **T5.4 Diseño del chat**
+- **T5.2 Recuperación v2 y muestra de respuestas:** limita a un fragmento por fuente en el top final para diversificar el contexto; `scripts/evaluar_respuestas.py` ejecuta el pipeline completo sobre una muestra del Excel sin juzgar automáticamente y deja pregunta, respuesta esperada, respuesta generada, modo, citas y tiempo. Recuperación medida: 58/66 = 87.88 %.
+- **T5.3 Calidad de la redacción y modelo (qwen2.5:7b, Apache 2.0, uso comercial)**
+- **T5.4 Modo conversación**
+- **T5.5 Diseño del chat**
 

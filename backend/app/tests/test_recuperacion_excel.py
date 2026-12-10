@@ -55,6 +55,25 @@ def test_seleccion_recorta_por_relevancia_y_nivel_solo_presenta() -> None:
     assert seleccion[-1].score == 1.0
 
 
+def test_seleccion_diversifica_fuentes_y_completa_si_faltan() -> None:
+    fuente_repetida = UUID(int=100)
+    candidatos = [
+        replace(_fragmento(1, 1, 0.9), fuente_id=fuente_repetida),
+        replace(_fragmento(2, 1, 0.8), fuente_id=fuente_repetida),
+        replace(_fragmento(3, 1, 0.7), fuente_id=fuente_repetida),
+        _fragmento(4, 1, 0.6),
+        _fragmento(5, 1, 0.5),
+    ]
+
+    seleccion = _seleccionar_para_contexto(candidatos, limite=3)
+
+    assert {item.id for item in seleccion} == {1, 4, 5}
+
+    solo_repetidos = candidatos[:2]
+    seleccion_corta = _seleccionar_para_contexto(solo_repetidos, limite=2)
+    assert {item.id for item in seleccion_corta} == {1, 2}
+
+
 def test_vigente_desde_opcional_no_excluye_la_fuente() -> None:
     fragmento = _fragmento(1, 2, 0.5)
     fecha = date(2026, 12, 10)

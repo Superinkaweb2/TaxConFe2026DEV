@@ -51,6 +51,8 @@ const MODO_CLASS: Record<string, string> = {
   abstencion: "border-amber-200 bg-amber-50 text-amber-800",
 };
 
+const CONTENEDOR_ASISTENTE = "mx-auto w-full max-w-5xl px-4 sm:px-6";
+
 class ApiError extends Error {
   status: number;
 
@@ -715,163 +717,165 @@ function AsistentePanel() {
   }
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-5xl bg-zinc-50 px-4 pb-48 pt-8 sm:px-6">
-      <header>
-        <div className="flex items-center justify-between gap-3">
-          <Link
-            href={`/empresas/${empresaId}`}
-            className="text-sm font-medium text-zinc-600 hover:text-zinc-950"
-          >
-            ← Volver al panel
-          </Link>
-          <LogoutButton />
-        </div>
-        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <BrandText className="text-xs uppercase tracking-[0.18em] text-zinc-500" />
-            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">
-              Asistente tributario · {empresa.razon_social}
-            </h1>
-            <p className="mt-1 text-sm text-zinc-600">
-              RUC {empresa.ruc} · consultas con citas verificables. El
-              asistente solo lee fuentes; no presenta declaraciones ni envía
-              nada al cliente.
-            </p>
+    <div className="min-h-screen w-full bg-zinc-50 text-zinc-950">
+      <main className={`${CONTENEDOR_ASISTENTE} min-h-screen pb-48 pt-8`}>
+        <header>
+          <div className="flex items-center justify-between gap-3">
+            <Link
+              href={`/empresas/${empresaId}`}
+              className="text-sm font-medium text-zinc-600 hover:text-zinc-950"
+            >
+              ← Volver al panel
+            </Link>
+            <LogoutButton />
           </div>
-          <span className="inline-flex w-fit rounded-full border border-zinc-200 bg-white px-3 py-1 text-xs font-medium text-zinc-600">
-            Historial de esta sesión
-          </span>
-        </div>
-      </header>
-
-      <FuentesPanel
-        fuentes={fuentes}
-        cargando={fuentesCargando}
-        error={fuentesError}
-      />
-
-      <section
-        data-testid="historial"
-        aria-live="polite"
-        aria-label="Historial de la consulta"
-        className="mt-6 space-y-4"
-      >
-        {mensajes.length === 0 && !enviando ? (
-          <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
-            <h2 className="text-lg font-semibold text-zinc-950">
-              Consulta normativa con fuentes verificables
-            </h2>
-            <p className="mt-2 text-sm text-zinc-600">
-              Pregunta por normativa, informes o RTF. El asistente responde
-              solo con fuentes citables o se abstiene si no hay evidencia
-              suficiente.
-            </p>
-            <p className="mt-4 text-sm font-medium text-zinc-800">
-              Prueba con una de estas preguntas:
-            </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {PREGUNTAS_SUGERIDAS.map((sugerida) => (
-                <button
-                  key={sugerida}
-                  type="button"
-                  disabled={enviando}
-                  onClick={() => void consultar(sugerida)}
-                  className="rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-left text-sm text-zinc-800 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {sugerida}
-                </button>
-              ))}
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <BrandText className="text-xs uppercase tracking-[0.18em] text-zinc-500" />
+              <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">
+                Asistente tributario · {empresa.razon_social}
+              </h1>
+              <p className="mt-1 text-sm text-zinc-600">
+                RUC {empresa.ruc} · consultas con citas verificables. El
+                asistente solo lee fuentes; no presenta declaraciones ni envía
+                nada al cliente.
+              </p>
             </div>
+            <span className="inline-flex w-fit rounded-full border border-zinc-200 bg-white px-3 py-1 text-xs font-medium text-zinc-600">
+              Historial de esta sesión
+            </span>
           </div>
-        ) : null}
+        </header>
 
-        {mensajes.map((mensaje) => {
-          if (mensaje.rol === "usuario") {
-            return (
-              <div key={mensaje.id} className="flex justify-end">
-                <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-zinc-950 px-4 py-3 text-sm text-white shadow-sm">
-                  <p className="whitespace-pre-wrap">{mensaje.texto}</p>
+        <FuentesPanel
+          fuentes={fuentes}
+          cargando={fuentesCargando}
+          error={fuentesError}
+        />
+
+        <section
+          data-testid="historial"
+          aria-live="polite"
+          aria-label="Historial de la consulta"
+          className="mt-6 space-y-4"
+        >
+          {mensajes.length === 0 && !enviando ? (
+            <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
+              <h2 className="text-lg font-semibold text-zinc-950">
+                Consulta normativa con fuentes verificables
+              </h2>
+              <p className="mt-2 text-sm text-zinc-600">
+                Pregunta por normativa, informes o RTF. El asistente responde
+                solo con fuentes citables o se abstiene si no hay evidencia
+                suficiente.
+              </p>
+              <p className="mt-4 text-sm font-medium text-zinc-800">
+                Prueba con una de estas preguntas:
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {PREGUNTAS_SUGERIDAS.map((sugerida) => (
+                  <button
+                    key={sugerida}
+                    type="button"
+                    disabled={enviando}
+                    onClick={() => void consultar(sugerida)}
+                    className="rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-left text-sm text-zinc-800 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {sugerida}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {mensajes.map((mensaje) => {
+            if (mensaje.rol === "usuario") {
+              return (
+                <div key={mensaje.id} className="flex justify-end">
+                  <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-zinc-950 px-4 py-3 text-sm text-white shadow-sm">
+                    <p className="whitespace-pre-wrap">{mensaje.texto}</p>
+                  </div>
                 </div>
+              );
+            }
+            if (mensaje.rol === "asistente") {
+              return (
+                <RespuestaCard
+                  key={mensaje.id}
+                  respuesta={mensaje.respuesta}
+                />
+              );
+            }
+            return (
+              <div
+                key={mensaje.id}
+                role="alert"
+                className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+              >
+                <p className="font-semibold">
+                  No se pudo completar la consulta
+                </p>
+                <p className="mt-1">{mensaje.texto}</p>
               </div>
             );
-          }
-          if (mensaje.rol === "asistente") {
-            return (
-              <RespuestaCard
-                key={mensaje.id}
-                respuesta={mensaje.respuesta}
-              />
-            );
-          }
-          return (
+          })}
+
+          {enviando ? (
             <div
-              key={mensaje.id}
-              role="alert"
-              className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+              data-testid="consultando"
+              className="flex items-center gap-2 rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-600 shadow-sm"
             >
-              <p className="font-semibold">
-                No se pudo completar la consulta
-              </p>
-              <p className="mt-1">{mensaje.texto}</p>
+              <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-500" />
+              Consultando fuentes...
             </div>
-          );
-        })}
+          ) : null}
 
-        {enviando ? (
-          <div
-            data-testid="consultando"
-            className="flex items-center gap-2 rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-600 shadow-sm"
+          <div ref={finHistorialRef} />
+        </section>
+
+        <footer className="fixed inset-x-0 bottom-0 z-20 border-t border-zinc-200 bg-zinc-50/95 backdrop-blur">
+          <form
+            onSubmit={enviar}
+            className={`${CONTENEDOR_ASISTENTE} py-3`}
           >
-            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-500" />
-            Consultando fuentes...
-          </div>
-        ) : null}
-
-        <div ref={finHistorialRef} />
-      </section>
-
-      <footer className="fixed inset-x-0 bottom-0 z-20 border-t border-zinc-200 bg-white/95 backdrop-blur">
-        <form
-          onSubmit={enviar}
-          className="mx-auto w-full max-w-5xl px-4 py-3 sm:px-6"
-        >
-          <div className="flex items-end gap-2">
-            <label htmlFor="pregunta" className="sr-only">
-              Pregunta para el asistente
-            </label>
-            <textarea
-              id="pregunta"
-              data-testid="pregunta"
-              value={pregunta}
-              onChange={(event) => setPregunta(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey) {
-                  event.preventDefault();
-                  void consultar(pregunta);
-                }
-              }}
-              rows={2}
-              maxLength={1000}
-              placeholder="Escribe tu consulta tributaria..."
-              className="max-h-32 min-h-12 flex-1 resize-none rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-950 outline-none focus:border-zinc-950 focus:ring-2 focus:ring-zinc-950/10"
-            />
-            <button
-              type="submit"
-              data-testid="enviar"
-              disabled={enviando || !pregunta.trim()}
-              className="h-12 rounded-xl bg-zinc-950 px-5 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {enviando ? "Consultando..." : "Consultar"}
-            </button>
-          </div>
-          <p id="aviso-asistente" className="mt-2 text-xs leading-5 text-zinc-500">
-            El asistente solo lee fuentes. Toda respuesta es un borrador que
-            requiere revisión humana; no presenta declaraciones, no paga y no
-            envía nada al cliente. El historial se borra al recargar la página.
-          </p>
-        </form>
-      </footer>
-    </main>
+            <div className="flex items-end gap-2">
+              <label htmlFor="pregunta" className="sr-only">
+                Pregunta para el asistente
+              </label>
+              <textarea
+                id="pregunta"
+                data-testid="pregunta"
+                value={pregunta}
+                onChange={(event) => setPregunta(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void consultar(pregunta);
+                  }
+                }}
+                rows={2}
+                maxLength={1000}
+                placeholder="Escribe tu consulta tributaria..."
+                className="max-h-32 min-h-12 flex-1 resize-none rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-950 outline-none focus:border-zinc-950 focus:ring-2 focus:ring-zinc-950/10"
+              />
+              <button
+                type="submit"
+                data-testid="enviar"
+                disabled={enviando || !pregunta.trim()}
+                className="h-12 rounded-xl bg-zinc-950 px-5 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {enviando ? "Consultando..." : "Consultar"}
+              </button>
+            </div>
+            <p id="aviso-asistente" className="mt-2 text-xs leading-5 text-zinc-500">
+              El asistente solo lee fuentes. Toda respuesta es un borrador que
+              requiere revisión humana; no presenta declaraciones, no paga y no
+              envía nada al cliente. El historial se borra al recargar la página.
+            </p>
+          </form>
+        </footer>
+      </main>
+    </div>
   );
 }
 
