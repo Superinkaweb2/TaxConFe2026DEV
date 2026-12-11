@@ -379,9 +379,19 @@ function EmpresaPanel() {
               {empresa.regimen ? ` · ${empresa.regimen}` : ""}
             </p>
           </div>
-          <span className="inline-flex w-fit rounded-full border border-zinc-200 bg-white px-3 py-1 text-xs font-medium uppercase tracking-wide text-zinc-600">
-            {empresa.activo ? "Activa" : "Inactiva"}
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            {empresa.roles.includes("admin") ? (
+              <Link
+                href={`/empresas/${empresa.id}/usuarios`}
+                className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-950 hover:bg-zinc-100"
+              >
+                Usuarios
+              </Link>
+            ) : null}
+            <span className="inline-flex w-fit rounded-full border border-zinc-200 bg-white px-3 py-1 text-xs font-medium uppercase tracking-wide text-zinc-600">
+              {empresa.activo ? "Activa" : "Inactiva"}
+            </span>
+          </div>
         </div>
       </header>
 

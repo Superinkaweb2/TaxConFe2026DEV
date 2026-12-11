@@ -15,6 +15,36 @@ export async function apiFetch(
   return fetch(`${API_URL}${ruta}`, { ...init, headers });
 }
 
+/** Extrae el mensaje legible de un error FastAPI/Pydantic. */
+export async function apiErrorMessage(
+  response: Response,
+  fallback: string,
+): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: unknown };
+    if (typeof body.detail === "string") return body.detail;
+    if (Array.isArray(body.detail)) {
+      const mensajes = body.detail
+        .map((item) => {
+          if (
+            item !== null &&
+            typeof item === "object" &&
+            "msg" in item &&
+            typeof item.msg === "string"
+          ) {
+            return item.msg;
+          }
+          return null;
+        })
+        .filter((item): item is string => item !== null);
+      if (mensajes.length > 0) return mensajes.join(" · ");
+    }
+  } catch {
+    // La respuesta no era JSON; se usa el mensaje genérico.
+  }
+  return fallback;
+}
+
 export type EventoSSE = {
   evento: string;
   datos: unknown;
