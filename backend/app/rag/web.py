@@ -246,15 +246,25 @@ def _resultados_registrados(pregunta: str, maximo: int) -> list[tuple[str, str]]
 
 
 def _fuentes_directas(pregunta: str, fecha_referencia: date) -> list[tuple[str, str]]:
-    if not _pregunta_cronograma(pregunta):
-        return []
-    anio = _anio_pregunta(pregunta, fecha_referencia)
-    url = (
-        "https://www.sunat.gob.pe/orientacion/cronogramas/"
-        f"{anio}/cObligacionMensual{anio}.html"
-    )
-    titulo = f"SUNAT - Cronograma de Obligaciones Mensuales ejercicio {anio}"
-    return [(url, titulo)]
+    fuentes: list[tuple[str, str]] = []
+    if _pregunta_cronograma(pregunta):
+        anio = _anio_pregunta(pregunta, fecha_referencia)
+        url = (
+            "https://www.sunat.gob.pe/orientacion/cronogramas/"
+            f"{anio}/cObligacionMensual{anio}.html"
+        )
+        titulo = f"SUNAT - Cronograma de Obligaciones Mensuales ejercicio {anio}"
+        fuentes.append((url, titulo))
+
+    pregunta_normalizada = normalizar(pregunta)
+    if "sbs" in pregunta_normalizada:
+        fuentes.append(
+            (
+                "https://www.gob.pe/sbs",
+                "Superintendencia de Banca, Seguros y AFP - SBS",
+            )
+        )
+    return fuentes
 
 
 async def _resultados_brave(pregunta: str, maximo: int) -> list[tuple[str, str]]:
@@ -375,6 +385,10 @@ async def _descargar_completo(url: str, titulo: str) -> tuple[str, list[str], st
                 if not destino:
                     raise ErrorContenido("Redirección sin destino.")
                 url_actual = urljoin(url_actual, destino)
+                # No seguir HTTP inseguro; algunos sitios oficiales redirigen
+                # `http://` a su portada aunque el origen inicial sea HTTPS.
+                if url_actual.lower().startswith("http://"):
+                    url_actual = "https://" + url_actual[len("http://") :]
                 if not _url_permitida(url_actual):
                     raise ErrorContenido("Redirección fuera de lista.")
                 continue

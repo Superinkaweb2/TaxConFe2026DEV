@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from uuid import UUID
 
+import httpx
 import pytest
 
 from app.core.config import settings
@@ -13,8 +14,10 @@ from app.rag.validate import normalizar
 from app.rag.web import (
     USER_AGENT,
     _dominio_permitido,
+    _descargar_completo,
     _extraer_enlaces_html,
     _fragmentos_pagina,
+    _fuentes_directas,
     _puntuar,
     _url_permitida,
     recuperar_web,
@@ -55,6 +58,64 @@ def test_scoring_encuentra_ruc_4_y_5_noviembre_22_dic() -> None:
     assert "4 y 5" in normalizar(fragmento)
     assert "nov-2026" in normalizar(fragmento)
     assert "22 dic" in normalizar(fragmento)
+
+
+def test_sbs_dominio_permitido_y_fuente_directa() -> None:
+    assert _url_permitida("https://www.sbs.gob.pe/home")
+    assert _url_permitida("https://sbs.gob.pe")
+    assert not _url_permitida("https://sbs.gob.pe.evil.example")
+    assert _url_permitida("https://www.sbs.gob.pe/Portals/0/documento.pdf")
+    fuentes = _fuentes_directas("Consulta sobre SBS", date(2026, 12, 10))
+    assert (
+        "https://www.gob.pe/sbs",
+        "Superintendencia de Banca, Seguros y AFP - SBS",
+    ) in fuentes
+
+
+@pytest.mark.asyncio
+async def test_redireccion_http_inseguro_se_convierte_a_https(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    peticiones: list[str] = []
+    inicial = "https://www.sbs.gob.pe/home"
+
+    class ClienteFalso:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, url: str) -> httpx.Response:
+            peticiones.append(url)
+            request = httpx.Request("GET", url)
+            if len(peticiones) == 1:
+                return httpx.Response(
+                    301,
+                    headers={"location": "http://www.sbs.gob.pe/"},
+                    request=request,
+                )
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                content=(
+                    b"<!DOCTYPE html><html><body><p>"
+                    b"Contenido oficial accesible de la SBS."
+                    b"</p></body></html>"
+                ),
+                request=request,
+            )
+
+    async def dns_publico(_host: str) -> bool:
+        return True
+
+    monkeypatch.setattr("app.rag.web.httpx.AsyncClient", lambda *_args, **_kwargs: ClienteFalso())
+    monkeypatch.setattr("app.rag.web._dns_publico", dns_publico)
+
+    await _descargar_completo(inicial, "SBS")
+
+    assert peticiones == [inicial, "https://www.sbs.gob.pe/"]
+    assert not any(url.lower().startswith("http://") for url in peticiones)
 
 
 def test_extraer_enlaces_html_internos_y_permitidos() -> None:

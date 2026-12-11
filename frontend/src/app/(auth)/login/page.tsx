@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { Auth0LoginButton } from "@/components/Auth0LoginButton";
 import { BrandText } from "@/components/BrandText";
 import { apiFetch } from "@/lib/api";
-import { setToken } from "@/lib/auth";
+import { destinoTrasLogin, setToken } from "@/lib/auth";
 import { AUTH0_ENABLED } from "@/lib/auth0-config";
 
 type LoginResponse = {
@@ -16,30 +16,12 @@ type LoginResponse = {
   expires_in: number;
 };
 
-type EmpresaAcceso = {
-  id: string;
-};
-
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-
-  async function destinoTrasLogin(token: string): Promise<string> {
-    try {
-      const response = await apiFetch("/empresas", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!response.ok) return "/empresas";
-      const empresas = (await response.json()) as EmpresaAcceso[];
-      if (empresas.length === 1) return `/empresas/${empresas[0].id}`;
-    } catch {
-      // Si falla la consulta, la lista de empresas sigue siendo un destino seguro.
-    }
-    return "/empresas";
-  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
