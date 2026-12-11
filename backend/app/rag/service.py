@@ -17,6 +17,7 @@ from app.rag.providers.base import (
 )
 from app.rag.retrieve import Fragmento, NIVEL_ETIQUETAS, recuperar
 from app.rag.validate import validar_respuesta
+from app.rag.web import recuperar_web
 
 TEXTO_EXTRACTIVO = (
     "No pude redactar una respuesta verificada; estos son los fragmentos más "
@@ -155,7 +156,21 @@ async def responder(
         if motor_propio:
             await engine.dispose()
     if recuperacion.motivo_abstencion:
-        return _abstencion(recuperacion.motivo_abstencion)
+        motivo_original = recuperacion.motivo_abstencion
+        if settings.web_retrieval_enabled:
+            try:
+                recuperacion_web = await recuperar_web(
+                    pregunta,
+                    fecha,
+                    maximo_paginas=settings.web_max_pages,
+                )
+            except Exception:
+                # Fuentes web no disponibles no convierten una abstención en error.
+                recuperacion_web = None
+            if recuperacion_web is not None and recuperacion_web.fragmentos:
+                recuperacion = recuperacion_web
+        if recuperacion.motivo_abstencion:
+            return _abstencion(recuperacion.motivo_abstencion or motivo_original)
 
     fragmentos = recuperacion.fragmentos
     motivo_error = None

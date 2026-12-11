@@ -137,7 +137,7 @@ async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
                     """
                     SELECT
                         id::text, email::text, nombre,
-                        es_admin_ff, mfa_activo, activo
+                        es_admin_ff, es_superadmin, mfa_activo, activo
                     FROM usuario
                     WHERE id = :usuario_id
                     """
@@ -162,6 +162,7 @@ async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
                 mfa_activo=bool(user_row["mfa_activo"]),
                 empresa_ids=empresa_ids,
                 memberships=memberships,
+                es_superadmin=bool(user_row["es_superadmin"]),
             )
             request.state.current_user = current_user
             yield session

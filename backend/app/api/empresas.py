@@ -36,7 +36,7 @@ EMPRESA_SELECT = """
 def _empresa_from_row(row, user: CurrentUser) -> Empresa:
     empresa_id = UUID(str(row["id"]))
     roles = user.roles_for(empresa_id)
-    if user.es_admin_ff:
+    if user.es_admin_ff or user.es_superadmin:
         roles.add(ROL_ADMIN)
     return Empresa(
         id=empresa_id,

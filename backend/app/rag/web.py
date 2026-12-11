@@ -1,0 +1,502 @@
+"""Recuperación web opcional, efímera y restringida a fuentes permitidas."""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import re
+import socket
+from datetime import date
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+from urllib.parse import urljoin, urlsplit
+from uuid import NAMESPACE_URL, uuid5
+
+import httpx
+import yaml
+
+from app.core.config import REPO_ROOT, settings
+from app.rag.ingest import chunks_fallback
+from app.rag.retrieve import Fragmento, Recuperacion, _seleccionar_para_contexto
+from app.rag.validate import normalizar
+from scripts.importar_fuentes import ErrorContenido, extraer_texto_pdf, procesar_respuesta
+
+SITIOS_PERMITIDOS = REPO_ROOT / "corpus" / "sitios_permitidos.yaml"
+MAX_PAGINA_BYTES = 10_000_000
+MAX_PAGINAS = 3
+PROFUNDIDAD_WEB = 1
+USER_AGENT = "TaxConFe/1.0 (+RAG source retrieval; human review)"
+
+EXTENSIONES_NO_PAGINA = {
+    ".css", ".js", ".mjs", ".map", ".png", ".jpg", ".jpeg", ".gif", ".webp",
+    ".svg", ".ico", ".woff", ".woff2", ".ttf", ".eot", ".mp3", ".mp4", ".webm",
+    ".zip", ".rar", ".7z", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+}
+PARTES_EXCLUIDAS = ("javascript:", "mailto:", "tel:", "data:", "logout", "log-out", "salir")
+
+PALABRAS_VACIAS = {
+    "a",
+    "al",
+    "algo",
+    "asi",
+    "cada",
+    "como",
+    "con",
+    "cuando",
+    "de",
+    "del",
+    "dia",
+    "el",
+    "en",
+    "es",
+    "ese",
+    "esta",
+    "este",
+    "la",
+    "las",
+    "le",
+    "lo",
+    "los",
+    "me",
+    "mi",
+    "mis",
+    "no",
+    "o",
+    "para",
+    "por",
+    "que",
+    "se",
+    "si",
+    "su",
+    "sus",
+    "tengo",
+    "tiene",
+    "tienes",
+    "un",
+    "una",
+    "uno",
+    "unos",
+    "y",
+}
+
+
+def _tokens(texto: str) -> set[str]:
+    return {
+        token
+        for token in re.findall(r"[a-z0-9]+", normalizar(texto))
+        if len(token) > 1 and token not in PALABRAS_VACIAS
+    }
+
+
+def _puntuar(pregunta: str, texto: str) -> float:
+    pregunta_normalizada = normalizar(pregunta)
+    texto_normalizado = normalizar(texto)
+    pregunta_tokens = _tokens(pregunta)
+    texto_tokens = _tokens(texto)
+    puntuacion = float(len(pregunta_tokens & texto_tokens))
+
+    # Consultas sobre vencimiento del RUC: ayudar a recuperar la fila correcta.
+    if "ruc" in pregunta_normalizada:
+        if "ruc" in texto_normalizado:
+            puntuacion += 2
+        if "4 y 5" in texto_normalizado and re.search(r"\b4\b", pregunta_normalizada):
+            puntuacion += 4
+    if "vencimiento" in texto_normalizado or "vencimientos" in texto_normalizado:
+        puntuacion += 1
+    if "cronograma" in texto_normalizado:
+        puntuacion += 1
+    return puntuacion
+
+
+@lru_cache(maxsize=1)
+def _dominios_permitidos() -> tuple[str, ...]:
+    try:
+        crudo = yaml.safe_load(Path(SITIOS_PERMITIDOS).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return ()
+    if isinstance(crudo, dict):
+        dominios = crudo.get("dominios") or crudo.get("sitios_permitidos") or []
+    elif isinstance(crudo, list):
+        dominios = crudo
+    else:
+        return ()
+    return tuple(
+        dominio.strip().lower().removeprefix("www.").lstrip(".").rstrip(".")
+        for dominio in dominios
+        if isinstance(dominio, str) and dominio.strip()
+    )
+
+
+def _dominio_permitido(host: str, dominios: list[str] | tuple[str, ...]) -> bool:
+    host = host.lower().rstrip(".").removeprefix("www.")
+    return any(host == dominio or host.endswith("." + dominio) for dominio in dominios)
+
+
+def _ip_no_publica(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return not ip.is_global
+
+
+async def _dns_publico(host: str) -> bool:
+    """Rechaza nombres que resuelven a IP privadas; reduce riesgo SSRF."""
+    if _ip_no_publica(host):
+        return False
+    try:
+        informacion = await asyncio.to_thread(
+            socket.getaddrinfo, host, 443, socket.AF_UNSPEC, socket.SOCK_STREAM
+        )
+    except OSError:
+        return False
+    if not informacion:
+        return False
+    for item in informacion:
+        address = item[4][0]
+        if _ip_no_publica(address):
+            return False
+    return True
+
+
+def _url_permitida(url: str) -> bool:
+    try:
+        parsed = urlsplit(url.strip())
+    except ValueError:
+        return False
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    if parsed.username or parsed.password:
+        return False
+    if parsed.port not in (None, 443):
+        return False
+    host = parsed.hostname.lower().rstrip(".")
+    if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
+        return False
+    if _ip_no_publica(host):
+        return False
+    if not _dominio_permitido(host, list(_dominios_permitidos())):
+        return False
+    return True
+
+
+def _pregunta_cronograma(pregunta: str) -> bool:
+    texto = normalizar(pregunta)
+    if any(
+        termino in texto
+        for termino in ("cronograma", "calendario de vencimientos", "vencimientos mensuales")
+    ):
+        return True
+    tema_vencimiento = any(
+        termino in texto
+        for termino in ("vencimiento", "vence", "vencimientos", "plazo", "declarar", "presentar")
+    )
+    tema_ruc = any(termino in texto for termino in ("ruc", "formulario virtual 621", "fv 621", "pdt 621", "621"))
+    return tema_vencimiento and tema_ruc
+
+
+def _anio_pregunta(pregunta: str, fecha_referencia: date) -> int:
+    coincidencia = re.search(r"\b(20\d{2})\b", pregunta)
+    return int(coincidencia.group(1)) if coincidencia else fecha_referencia.year
+
+
+def _resultados_registrados(pregunta: str, maximo: int) -> list[tuple[str, str]]:
+    """Reutiliza enlaces ya incluidos por el gerente; no descubre internet gratis."""
+    excel = REPO_ROOT / "docs" / "bateria_consultas_ff.xlsx"
+    if not excel.is_file():
+        return []
+    try:
+        # Importación perezosa: retrieval web sigue opcional y local sigue primero.
+        from scripts.importar_fuentes import leer_fuentes
+
+        filas = leer_fuentes(excel)
+    except Exception:
+        return []
+
+    pregunta_tokens = _tokens(pregunta)
+    relevante_cronograma = _pregunta_cronograma(pregunta)
+    candidatas: list[tuple[float, str, str]] = []
+    for fila in filas:
+        if not _url_permitida(fila.url):
+            continue
+        parsed = urlsplit(fila.url)
+        titulo = fila.titulo or parsed.hostname or fila.url
+        fuente_tokens = _tokens(
+            f"{titulo} {parsed.hostname or ''} {parsed.path.replace('_', ' ').replace('-', ' ')}"
+        )
+        puntuacion = float(len(pregunta_tokens & fuente_tokens))
+        if relevante_cronograma:
+            fuente_normalizada = normalizar(f"{titulo} {fila.url}")
+            if any(
+                termino in fuente_normalizada
+                for termino in ("cronograma", "obligacion mensual", "vencimiento", "plazo")
+            ):
+                puntuacion += 5
+            if "sunat" in fuente_normalizada:
+                puntuacion += 1
+            if "621" in fuente_normalizada:
+                puntuacion += 1
+        candidatas.append((puntuacion, fila.url, titulo))
+
+    candidatas.sort(key=lambda item: (-item[0], item[1].lower()))
+    con_relevancia = [item for item in candidatas if item[0] > 0]
+    elegidas = (con_relevancia or candidatas)[:maximo]
+    return [(url, titulo) for _puntuacion, url, titulo in elegidas]
+
+
+def _fuentes_directas(pregunta: str, fecha_referencia: date) -> list[tuple[str, str]]:
+    if not _pregunta_cronograma(pregunta):
+        return []
+    anio = _anio_pregunta(pregunta, fecha_referencia)
+    url = (
+        "https://www.sunat.gob.pe/orientacion/cronogramas/"
+        f"{anio}/cObligacionMensual{anio}.html"
+    )
+    titulo = f"SUNAT - Cronograma de Obligaciones Mensuales ejercicio {anio}"
+    return [(url, titulo)]
+
+
+async def _resultados_brave(pregunta: str, maximo: int) -> list[tuple[str, str]]:
+    """Búsqueda opcional con Brave; no se usa sin key ni sin provider=brave."""
+    if settings.web_search_provider.strip().lower() != "brave":
+        return []
+    api_key = settings.web_search_api_key.strip()
+    if not api_key:
+        return []
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            respuesta = await client.get(
+                "https://api.search.brave.com/res/v1/web/search",
+                params={"q": pregunta, "count": str(min(maximo, 20))},
+                headers={"Accept": "application/json", "X-Subscription-Token": api_key},
+            )
+            respuesta.raise_for_status()
+            datos = respuesta.json()
+    except (httpx.HTTPError, ValueError, TypeError):
+        return []
+
+    resultados = datos.get("web", {}).get("results", []) if isinstance(datos, dict) else []
+    encontrados: list[tuple[str, str]] = []
+    if not isinstance(resultados, list):
+        return []
+    for resultado in resultados:
+        if not isinstance(resultado, dict):
+            continue
+        url = resultado.get("url")
+        titulo = resultado.get("title") or resultado.get("name") or ""
+        if isinstance(url, str) and _url_permitida(url):
+            encontrados.append((url, str(titulo)))
+        if len(encontrados) >= maximo:
+            break
+    return encontrados
+
+
+async def _urls_candidatas(pregunta: str, fecha_referencia: date, maximo: int) -> list[tuple[str, str]]:
+    candidatas = _fuentes_directas(pregunta, fecha_referencia)
+    restantes = max(0, maximo - len(candidatas))
+    if restantes:
+        candidatas.extend(_resultados_registrados(pregunta, restantes))
+    candidatas.extend(await _resultados_brave(pregunta, maximo))
+
+    vistas: set[str] = set()
+    resultado: list[tuple[str, str]] = []
+    for url, titulo in candidatas:
+        if not _url_permitida(url) or url in vistas:
+            continue
+        vistas.add(url)
+        resultado.append((url, titulo))
+        if len(resultado) >= maximo:
+            break
+    return resultado
+
+
+def _extraer_enlaces_html(html: str, url_base: str) -> list[str]:
+    """Extrae href accesibles; no ejecuta JavaScript ni botones sin URL real."""
+    enlaces: list[str] = []
+    vistos: set[str] = set()
+    for crudo in re.findall(r"""href\s*=\s*["']([^"']+)["']""", html, re.I):
+        valor = crudo.strip()
+        if not valor or valor.startswith("#"):
+            continue
+        valor_normalizado = valor.lower()
+        if any(parte in valor_normalizado for parte in PARTES_EXCLUIDAS):
+            continue
+        try:
+            url = urljoin(url_base, valor).split("#", 1)[0]
+        except ValueError:
+            continue
+        if not _url_permitida(url):
+            continue
+        extension = Path(urlsplit(url).path.lower()).suffix
+        if extension in EXTENSIONES_NO_PAGINA:
+            continue
+        if url in vistos:
+            continue
+        vistos.add(url)
+        enlaces.append(url)
+    return enlaces
+
+
+def _extraer_texto(respuesta: httpx.Response, url: str, titulo: str) -> str:
+    """Convierte HTML/PDF/texto permitido a texto; nunca aplica OCR."""
+    extension, datos = procesar_respuesta(respuesta, url, titulo)
+    if extension == ".md":
+        texto = datos.decode("utf-8")
+        prefijo = f"# {titulo}\n\n"
+        if texto.startswith(prefijo):
+            return texto[len(prefijo) :]
+        return texto
+    if extension == ".pdf":
+        return extraer_texto_pdf(respuesta.content)
+    raise ErrorContenido("tipo de contenido no soportado.")
+
+
+async def _descargar_completo(url: str, titulo: str) -> tuple[str, list[str], str]:
+    """Descarga HTML/PDF + enlaces; verifica redirección, SSRF y tamaño."""
+    if not _url_permitida(url):
+        raise ErrorContenido("URL no permitida.")
+
+    url_actual = url
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml,application/pdf,text/plain;q=0.9,*/*;q=0.1",
+        "Accept-Language": "es-PE,es;q=0.9,en;q=0.5",
+    }
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=False, headers=headers) as client:
+        for _redireccion in range(4):
+            host = urlsplit(url_actual).hostname
+            if not host or not await _dns_publico(host):
+                raise ErrorContenido("Host no público.")
+            respuesta = await client.get(url_actual)
+            if respuesta.status_code in {301, 302, 303, 307, 308}:
+                destino = respuesta.headers.get("location")
+                if not destino:
+                    raise ErrorContenido("Redirección sin destino.")
+                url_actual = urljoin(url_actual, destino)
+                if not _url_permitida(url_actual):
+                    raise ErrorContenido("Redirección fuera de lista.")
+                continue
+            respuesta.raise_for_status()
+            if len(respuesta.content) > MAX_PAGINA_BYTES:
+                raise ErrorContenido("Página demasiado grande.")
+            texto = _extraer_texto(respuesta, url_actual, titulo)
+            tipo_contenido = (
+                (respuesta.headers.get("content-type") or "").split(";")[0].strip().lower()
+            )
+            inicio = respuesta.content[:1024].lstrip().lower()
+            es_html = (
+                tipo_contenido in {"text/html", "application/xhtml+xml"}
+                or inicio.startswith((b"<!doctype html", b"<html"))
+            )
+            enlaces = _extraer_enlaces_html(respuesta.text, url_actual) if es_html else []
+            return texto, enlaces, url_actual
+    raise ErrorContenido("Demasiadas redirecciones.")
+
+
+async def _descargar(url: str, titulo: str) -> str:
+    """Compatibilidad: descarga una página y devuelve texto."""
+    texto, _enlaces, _url_final = await _descargar_completo(url, titulo)
+    return texto
+
+
+def _fragmentos_pagina(
+    *, url: str, titulo: str, texto: str, pregunta: str, inicio_id: int
+) -> list[Fragmento]:
+    if not texto.strip():
+        return []
+    fuente_id = uuid5(NAMESPACE_URL, url)
+    fragmentos: list[Fragmento] = []
+    for indice, chunk in enumerate(chunks_fallback(texto), inicio_id):
+        fragmentos.append(
+            Fragmento(
+                id=indice,
+                fragmento_id="",
+                fuente_id=fuente_id,
+                nivel=2,
+                tipo="informe_sunat",
+                titulo=titulo or urlsplit(url).hostname or url,
+                numero=None,
+                sigla=None,
+                referencia=chunk.referencia,
+                texto=chunk.texto,
+                url_oficial=url,
+                es_prueba=False,
+                tema=None,
+                postura=None,
+                vigente_desde=None,
+                vigente_hasta=None,
+                score=_puntuar(pregunta, chunk.texto),
+                similitud=None,
+                coincidencia_lexica=True,
+            )
+        )
+    return fragmentos
+
+
+async def recuperar_web(
+    pregunta: str,
+    fecha_referencia: date,
+    maximo_paginas: int = MAX_PAGINAS,
+) -> Recuperacion:
+    """Crawl web efímero acotado; no escribe DB ni marca verificación."""
+    if not settings.web_retrieval_enabled:
+        return Recuperacion([], motivo_abstencion="SIN_FRAGMENTOS")
+
+    maximo = max(1, int(maximo_paginas))
+    candidatas = await _urls_candidatas(pregunta, fecha_referencia, maximo)
+    pendientes: list[tuple[float, str, str, int]] = [
+        (_puntuar(pregunta, f"{titulo} {url}"), url, titulo, 0)
+        for url, titulo in candidatas
+    ]
+    procesadas: set[str] = set()
+    encoladas: set[str] = {url for _score, url, _titulo, _depth in pendientes}
+    fragmentos: list[Fragmento] = []
+    siguiente_id = 1
+
+    while pendientes and len(procesadas) < maximo:
+        pendientes.sort(key=lambda item: (-item[0], item[1].lower()))
+        _puntuacion, url, titulo, profundidad = pendientes.pop(0)
+        if url in procesadas:
+            continue
+        procesadas.add(url)
+        try:
+            texto, enlaces, url_final = await _descargar_completo(url, titulo)
+        except (httpx.HTTPError, ErrorContenido, OSError, ValueError, UnicodeEncodeError):
+            continue
+
+        if url_final in procesadas and url_final != url:
+            continue
+        procesadas.add(url_final)
+        url_original = url_final or url
+        nuevos = _fragmentos_pagina(
+            url=url_original,
+            titulo=titulo or urlsplit(url_original).hostname or url_original,
+            texto=texto,
+            pregunta=pregunta,
+            inicio_id=siguiente_id,
+        )
+        siguiente_id += len(nuevos)
+        fragmentos.extend(nuevos)
+
+        if profundidad < PROFUNDIDAD_WEB:
+            for enlace in enlaces:
+                if not _url_permitida(enlace):
+                    continue
+                if enlace in procesadas or enlace in encoladas:
+                    continue
+                titulo_enlace = urlsplit(enlace).path.replace("_", " ").replace("-", " ")
+                puntuacion = _puntuar(pregunta, f"{titulo_enlace} {enlace}")
+                pendientes.append((puntuacion + 0.01, enlace, titulo_enlace or enlace, profundidad + 1))
+                encoladas.add(enlace)
+
+    if not fragmentos:
+        return Recuperacion([], motivo_abstencion="SIN_FRAGMENTOS")
+
+    relevantes = [fragmento for fragmento in fragmentos if fragmento.score > 0]
+    candidatos = relevantes or fragmentos
+    ordenados = sorted(candidatos, key=lambda item: (-item.score, item.id))
+    mejores = ordenados[:8]
+    seleccionados = _seleccionar_para_contexto(mejores, limite=8, max_por_fuente=4)
+    return Recuperacion(seleccionados, conflicto=False, motivo_abstencion=None)

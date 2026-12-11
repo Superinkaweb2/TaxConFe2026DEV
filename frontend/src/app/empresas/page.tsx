@@ -76,7 +76,17 @@ export default function MisEmpresasPage() {
             Solo se muestran empresas visibles por tu membresía o permiso admin FF.
           </p>
         </div>
-        <LogoutButton />
+        <div className="flex flex-wrap items-center gap-3">
+          {empresas.some((empresa) => empresa.roles.includes("superadmin")) ? (
+            <Link
+              href="/superadmin"
+              className="rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-100"
+            >
+              Superadmin
+            </Link>
+          ) : null}
+          <LogoutButton />
+        </div>
       </header>
 
       <section className="mt-6" aria-live="polite">

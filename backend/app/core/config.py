@@ -66,6 +66,12 @@ class Settings(BaseSettings):
     auth0_domain: str = ""
     auth0_client_id: str = ""
 
+    # Retrieval web opcional para RAG; no escribe en BD ni marca verificación.
+    web_retrieval_enabled: bool = False
+    web_search_provider: str = ""       # vacío | brave
+    web_search_api_key: str = ""
+    web_max_pages: int = 3
+
     llm_provider: str = "ollama"
     llm_model: str = ""
     embed_provider: str = "ollama"

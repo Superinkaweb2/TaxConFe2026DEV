@@ -115,7 +115,7 @@ def _ensure_empresa_access(user: CurrentUser, empresa_id: UUID) -> None:
 
 def _roles_en_empresa(user: CurrentUser, empresa_id: UUID) -> set[str]:
     roles = user.roles_for(empresa_id)
-    if user.es_admin_ff:
+    if user.es_admin_ff or user.es_superadmin:
         roles.add(ROL_ADMIN)
     return roles
 
