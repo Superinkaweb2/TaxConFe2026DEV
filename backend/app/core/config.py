@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     jwt_secret: str = "cambiar-esto-por-un-secreto-largo"
     jwt_expire_minutes: int = 60
 
+    # El acceso normal es Auth0. El login local queda deshabilitado salvo que
+    # se active explícitamente para pruebas o demos aisladas.
+    local_login_enabled: bool = False
+
     # Auth0 opcional: autentica identidad; autorización sigue en usuario/membresia.
     auth0_domain: str = ""
     auth0_client_id: str = ""

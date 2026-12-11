@@ -12,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth0 import verificar_auth0_id_token
+from app.core.config import settings
 from app.core.db import async_session
 from app.core.rbac import (
     ROLES_APROBACION,
@@ -203,6 +204,12 @@ def require_approval_role(user: CurrentUser = Depends(get_current_user)) -> Curr
 @router.post("/login", response_model=TokenResponse)
 async def login(payload: LoginRequest) -> TokenResponse:
     """Valida bcrypt en usuario y emite JWT; llama fn_empresas_de_usuario."""
+    if not settings.local_login_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="El inicio de sesión local está deshabilitado. Usa Auth0.",
+        )
+
     email = payload.email.strip().lower()
     async with async_session() as session:
         async with session.begin():
