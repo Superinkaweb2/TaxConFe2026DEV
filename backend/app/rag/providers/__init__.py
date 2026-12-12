@@ -15,6 +15,7 @@ from app.rag.providers.fake import (
     cargar_guion,
 )
 from app.rag.providers.ollama import OllamaEmbeddingProvider, OllamaLLMProvider
+from app.rag.providers.openai_compat import OpenAICompatibleLLMProvider
 
 __all__ = [
     "EMBEDDING_DIMENSIONES",
@@ -33,14 +34,29 @@ __all__ = [
 
 
 def crear_llm_provider() -> LLMProvider:
-    if settings.llm_provider == "ollama":
+    proveedor = settings.llm_provider.strip().lower()
+    if proveedor == "ollama":
         return OllamaLLMProvider(
             settings.ollama_url,
             settings.llm_model,
             settings.ollama_timeout_seconds,
             settings.ollama_keep_alive,
         )
-    if settings.llm_provider == "fake":
+    if proveedor in {"openai", "openai_compatible", "gemini", "groq"}:
+        base_url = settings.llm_base_url.strip()
+        if not base_url and proveedor == "gemini":
+            base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+        if not base_url and proveedor == "groq":
+            base_url = "https://api.groq.com/openai/v1"
+        return OpenAICompatibleLLMProvider(
+            base_url,
+            settings.llm_api_key,
+            settings.llm_model,
+            settings.llm_timeout_seconds,
+            settings.llm_max_tokens,
+            settings.llm_json_mode,
+        )
+    if proveedor == "fake":
         if settings.fake_llm_guion_file:
             return FakeLLMProviderGuion(
                 cargar_guion(settings.fake_llm_guion_file),

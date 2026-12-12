@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from datetime import date
 from uuid import UUID
 
@@ -13,12 +14,16 @@ from app.rag.retrieve import Fragmento, Recuperacion
 from app.rag.validate import normalizar
 from app.rag.web import (
     USER_AGENT,
+    _decodificar_enlace_bing,
     _dominio_permitido,
     _descargar_completo,
     _extraer_enlaces_html,
     _fragmentos_pagina,
     _fuentes_directas,
     _puntuar,
+    _resultados_bing,
+    _resultados_busqueda,
+    _resultados_gobpe,
     _url_permitida,
     recuperar_web,
 )
@@ -320,3 +325,145 @@ async def test_recursive_crawl_acotado_dentro_de_sitios_permitidos(
     assert relacionada in urls
     assert bloqueada not in urls
     assert len(recuperacion.fragmentos) <= 8
+
+
+class _RespuestaFalsa:
+    def __init__(self, *, texto: str = "", datos: dict | None = None) -> None:
+        self.text = texto
+        self._datos = datos
+        self.status_code = 200
+        self.headers = {"content-type": "text/html; charset=utf-8"}
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> dict:
+        assert self._datos is not None
+        return self._datos
+
+
+class _ClienteFalso:
+    def __init__(self, respuesta: _RespuestaFalsa, llamadas: list) -> None:
+        self._respuesta = respuesta
+        self.llamadas = llamadas
+
+    async def __aenter__(self) -> "_ClienteFalso":
+        return self
+
+    async def __aexit__(self, *_args) -> bool:
+        return False
+
+    async def get(self, url: str, **kwargs) -> _RespuestaFalsa:
+        self.llamadas.append((url, kwargs))
+        return self._respuesta
+
+
+def _enlace_bing(destino: str) -> str:
+    codificado = base64.urlsafe_b64encode(destino.encode()).decode().rstrip("=")
+    return f"https://www.bing.com/ck/a?!&&p=abc&u=a1{codificado}&ntb=1"
+
+
+def test_decodifica_enlaces_de_bing() -> None:
+    destino = "https://www.sunat.gob.pe/orientacion/ruc"
+    assert _decodificar_enlace_bing(_enlace_bing(destino)) == destino
+    assert _decodificar_enlace_bing(destino) == destino
+
+
+@pytest.mark.asyncio
+async def test_resultados_bing_filtran_dominios_oficiales(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    html = f"""
+    <ol>
+      <li class="b_algo">
+        <h2><a href="{_enlace_bing('https://www.sunat.gob.pe/orientacion/ruc')}">
+        SUNAT &amp; RUC</a></h2>
+        <p>ficha</p>
+      </li>
+      <li class="b_algo">
+        <h2><a href="https://example.com/no-oficial">No oficial</a></h2>
+      </li>
+    </ol>
+    """
+    respuesta = _RespuestaFalsa(texto=html)
+    llamadas: list = []
+    monkeypatch.setattr(
+        "app.rag.web.httpx.AsyncClient",
+        lambda *args, **kwargs: _ClienteFalso(respuesta, llamadas),
+    )
+
+    encontrados = await _resultados_bing("RUC", 5)
+    assert encontrados == [
+        ("https://www.sunat.gob.pe/orientacion/ruc", "SUNAT & RUC")
+    ]
+    assert llamadas
+    consulta = llamadas[0][1]["params"]["q"]
+    assert "site:sunat.gob.pe" in consulta
+
+
+@pytest.mark.asyncio
+async def test_resultados_gobpe_parsean_json_oficial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    datos = {
+        "data": {
+            "attributes": {
+                "results": [
+                    {
+                        "url": (
+                            "<a href=\"https://www.gob.pe/institucion/sunat/"
+                            "informes-publicaciones/123\">Ver</a>"
+                        ),
+                        "name_with_parent": "SUNAT - Cronograma 2026",
+                    },
+                    {
+                        "url": "<a href=\"https://evil.example/falso\">Ver</a>",
+                        "name_with_parent": "Falso",
+                    },
+                ]
+            }
+        }
+    }
+    respuesta = _RespuestaFalsa(datos=datos)
+    llamadas: list = []
+    monkeypatch.setattr(
+        "app.rag.web.httpx.AsyncClient",
+        lambda *args, **kwargs: _ClienteFalso(respuesta, llamadas),
+    )
+
+    encontrados = await _resultados_gobpe("cronograma", 5)
+    assert encontrados == [
+        (
+            "https://www.gob.pe/institucion/sunat/informes-publicaciones/123",
+            "SUNAT - Cronograma 2026",
+        )
+    ]
+    assert llamadas[0][0] == "https://www.gob.pe/busquedas.json"
+
+
+@pytest.mark.asyncio
+async def test_busqueda_auto_combina_bing_y_gobpe_sin_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "web_search_provider", "auto")
+    monkeypatch.setattr(settings, "web_search_api_key", "")
+
+    async def bing(_pregunta: str, _maximo: int):
+        return [("https://www.sunat.gob.pe/a", "SUNAT A")]
+
+    async def gobpe(_pregunta: str, _maximo: int):
+        return [
+            ("https://www.sunat.gob.pe/a", "SUNAT A repetida"),
+            ("https://www.gob.pe/b", "gob.pe B"),
+            ("https://example.com/fuera", "Fuera"),
+        ]
+
+    monkeypatch.setattr("app.rag.web._resultados_bing", bing)
+    monkeypatch.setattr("app.rag.web._resultados_gobpe", gobpe)
+
+    encontrados = await _resultados_busqueda("cronograma", 5)
+    assert encontrados == [
+        ("https://www.sunat.gob.pe/a", "SUNAT A"),
+        ("https://www.gob.pe/b", "gob.pe B"),
+    ]
+

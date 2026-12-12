@@ -72,12 +72,18 @@ class Settings(BaseSettings):
 
     # Retrieval web opcional para RAG; no escribe en BD ni marca verificación.
     web_retrieval_enabled: bool = False
-    web_search_provider: str = ""       # vacío | brave
+    web_search_provider: str = ""       # vacío | auto | brave | bing | gobpe
     web_search_api_key: str = ""
     web_max_pages: int = 3
 
     llm_provider: str = "ollama"
     llm_model: str = ""
+    # Proveedores OpenAI-compatibles (Gemini, Groq, Modal Endpoints, etc.).
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_timeout_seconds: float = 120.0
+    llm_max_tokens: int = 1024
+    llm_json_mode: bool = True
     embed_provider: str = "ollama"
     embed_model: str = ""
     ollama_url: str = "http://localhost:11434"

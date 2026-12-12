@@ -23,3 +23,16 @@ muestras/
 !backend/app/tests/fixtures/**
 # Corpus oficial: PDFs no versionados; el inventario se genera localmente
 corpus/oficial/
+
+# Artefactos temporales de despliegue/pruebas manuales (raíz)
+/chat_test.json
+/test_chat.json
+/check_*.py
+/get_empresas.py
+/quick_check.py
+/test_api.py
+/deploy_*.txt
+/deploy_*.json
+/ingest_*.txt
+/*_logs*.txt
+!.env.modal.example

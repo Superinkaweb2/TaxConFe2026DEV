@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import html as html_lib
 import ipaddress
 import re
 import socket
@@ -10,7 +12,7 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx
@@ -27,6 +29,12 @@ MAX_PAGINA_BYTES = 10_000_000
 MAX_PAGINAS = 3
 PROFUNDIDAD_WEB = 1
 USER_AGENT = "TaxConFe/1.0 (+RAG source retrieval; human review)"
+# Los buscadores suelen rechazar identificadores de bot; el filtro de dominios
+# permitidos se aplica después, sobre la URL real, no sobre el HTML del motor.
+USER_AGENT_BUSQUEDA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+)
 
 EXTENSIONES_NO_PAGINA = {
     ".css", ".js", ".mjs", ".map", ".png", ".jpg", ".jpeg", ".gif", ".webp",
@@ -268,9 +276,7 @@ def _fuentes_directas(pregunta: str, fecha_referencia: date) -> list[tuple[str, 
 
 
 async def _resultados_brave(pregunta: str, maximo: int) -> list[tuple[str, str]]:
-    """Búsqueda opcional con Brave; no se usa sin key ni sin provider=brave."""
-    if settings.web_search_provider.strip().lower() != "brave":
-        return []
+    """Búsqueda opcional con Brave; requiere API key."""
     api_key = settings.web_search_api_key.strip()
     if not api_key:
         return []
@@ -303,12 +309,165 @@ async def _resultados_brave(pregunta: str, maximo: int) -> list[tuple[str, str]]
     return encontrados
 
 
+def _decodificar_enlace_bing(href: str) -> str:
+    """Bing envuelve resultados en `/ck/a?...u=a1<base64>`."""
+    try:
+        consulta = parse_qs(urlsplit(href).query)
+    except ValueError:
+        return href
+    destino = consulta.get("u", [""])[0]
+    if not destino.startswith("a1"):
+        return href
+    crudo = destino[2:]
+    crudo += "=" * (-len(crudo) % 4)
+    try:
+        return base64.urlsafe_b64decode(crudo).decode("utf-8", "replace")
+    except (ValueError, TypeError):
+        return href
+
+
+async def _resultados_bing(pregunta: str, maximo: int) -> list[tuple[str, str]]:
+    """Búsqueda HTML sin API key; filtra por los dominios oficiales permitidos."""
+    dominios = _dominios_permitidos()
+    if not dominios:
+        return []
+    filtro = " OR ".join(f"site:{dominio}" for dominio in dominios[:6])
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            respuesta = await client.get(
+                "https://www.bing.com/search",
+                params={"q": f"({filtro}) {pregunta}", "setlang": "es", "count": "20"},
+                headers={
+                    "User-Agent": USER_AGENT_BUSQUEDA,
+                    "Accept": "text/html,application/xhtml+xml",
+                    "Accept-Language": "es-PE,es;q=0.9,en;q=0.5",
+                },
+            )
+            respuesta.raise_for_status()
+            cuerpo = respuesta.text
+    except (httpx.HTTPError, ValueError, TypeError):
+        return []
+
+    encontrados: list[tuple[str, str]] = []
+    vistas: set[str] = set()
+    for bloque in re.findall(r'<li class="b_algo".*?</li>', cuerpo, re.S | re.I):
+        coincidencia = re.search(
+            r"<h2[^>]*>\s*<a[^>]+href=\"([^\"]+)\"[^>]*>(.*?)</a>",
+            bloque,
+            re.S | re.I,
+        )
+        if not coincidencia:
+            continue
+        href = html_lib.unescape(coincidencia.group(1))
+        url = _decodificar_enlace_bing(href)
+        titulo = re.sub(r"<[^>]+>", " ", coincidencia.group(2))
+        titulo = re.sub(r"\s+", " ", html_lib.unescape(titulo)).strip()
+        if not _url_permitida(url) or url in vistas:
+            continue
+        vistas.add(url)
+        encontrados.append((url, titulo or url))
+        if len(encontrados) >= maximo:
+            break
+    return encontrados
+
+
+async def _resultados_gobpe(pregunta: str, maximo: int) -> list[tuple[str, str]]:
+    """Buscador JSON público de gob.pe; no requiere API key."""
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            respuesta = await client.get(
+                "https://www.gob.pe/busquedas.json",
+                params={"term": pregunta},
+                headers={
+                    "User-Agent": USER_AGENT_BUSQUEDA,
+                    "Accept": "application/json",
+                    "Accept-Language": "es-PE,es;q=0.9",
+                },
+            )
+            respuesta.raise_for_status()
+            datos = respuesta.json()
+    except (httpx.HTTPError, ValueError, TypeError):
+        return []
+
+    atributos = (
+        datos.get("data", {}).get("attributes", {})
+        if isinstance(datos, dict)
+        else {}
+    )
+    resultados = atributos.get("results", [])
+    if not isinstance(resultados, list):
+        return []
+
+    encontrados: list[tuple[str, str]] = []
+    vistas: set[str] = set()
+    for resultado in resultados:
+        if not isinstance(resultado, dict):
+            continue
+        crudo = resultado.get("url")
+        if not isinstance(crudo, str):
+            continue
+        coincidencia = re.search(r"""href=['"]([^'"]+)""", crudo, re.I)
+        href = html_lib.unescape(coincidencia.group(1)) if coincidencia else crudo
+        url = urljoin("https://www.gob.pe/", href)
+        url = url.split("#", 1)[0]
+        if not _url_permitida(url) or url in vistas:
+            continue
+        vistas.add(url)
+        titulo = (
+            resultado.get("name_with_parent")
+            or resultado.get("content_sub_title_card")
+            or resultado.get("content")
+            or url
+        )
+        titulo = re.sub(r"\s+", " ", str(titulo)).strip()
+        encontrados.append((url, titulo or url))
+        if len(encontrados) >= maximo:
+            break
+    return encontrados
+
+
+async def _resultados_busqueda(pregunta: str, maximo: int) -> list[tuple[str, str]]:
+    """Descubre páginas oficiales sin depender de una sola API de pago."""
+    proveedor = settings.web_search_provider.strip().lower()
+    if proveedor in {"", "none", "off"}:
+        return []
+
+    encontrados: list[tuple[str, str]] = []
+    if proveedor == "brave":
+        encontrados.extend(await _resultados_brave(pregunta, maximo))
+    elif proveedor == "gobpe":
+        encontrados.extend(await _resultados_gobpe(pregunta, maximo))
+    elif proveedor == "bing":
+        encontrados.extend(await _resultados_bing(pregunta, maximo))
+    elif proveedor == "auto":
+        # Brave solo si hay key; si no, Bing y luego el buscador de gob.pe.
+        if settings.web_search_api_key.strip():
+            encontrados.extend(await _resultados_brave(pregunta, maximo))
+        else:
+            encontrados.extend(await _resultados_bing(pregunta, maximo))
+        if len(encontrados) < maximo:
+            encontrados.extend(
+                await _resultados_gobpe(pregunta, maximo - len(encontrados))
+            )
+
+    vistos: set[str] = set()
+    unicos: list[tuple[str, str]] = []
+    for url, titulo in encontrados:
+        if not _url_permitida(url) or url in vistos:
+            continue
+        vistos.add(url)
+        unicos.append((url, titulo))
+        if len(unicos) >= maximo:
+            break
+    return unicos
+
+
 async def _urls_candidatas(pregunta: str, fecha_referencia: date, maximo: int) -> list[tuple[str, str]]:
     candidatas = _fuentes_directas(pregunta, fecha_referencia)
     restantes = max(0, maximo - len(candidatas))
     if restantes:
         candidatas.extend(_resultados_registrados(pregunta, restantes))
-    candidatas.extend(await _resultados_brave(pregunta, maximo))
+    candidatas.extend(await _resultados_busqueda(pregunta, maximo))
 
     vistas: set[str] = set()
     resultado: list[tuple[str, str]] = []
