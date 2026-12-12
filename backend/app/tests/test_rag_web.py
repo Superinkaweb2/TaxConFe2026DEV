@@ -299,6 +299,167 @@ async def test_responder_usa_web_solo_si_local_no_tiene_evidencia(
 
 
 @pytest.mark.asyncio
+async def test_responder_reintenta_web_si_el_llm_se_abstiene(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.rag.providers.fake import FakeEmbeddingProvider, FakeLLMProvider
+    from app.rag.service import ProveedoresRAG, responder
+
+    local = Fragmento(
+        id=1,
+        fragmento_id="F1",
+        fuente_id=UUID("00000000-0000-4000-8000-000000000001"),
+        nivel=2,
+        tipo="informe_sunat",
+        titulo="SUNAT - RUC",
+        numero=None,
+        sigla=None,
+        referencia=None,
+        texto="El RUC identifica a la persona natural ante SUNAT.",
+        url_oficial="https://www.sunat.gob.pe/",
+        es_prueba=False,
+        tema=None,
+        postura=None,
+        vigente_desde=None,
+        vigente_hasta=None,
+        score=1.0,
+        similitud=None,
+        coincidencia_lexica=True,
+    )
+    web = Fragmento(
+        id=2,
+        fragmento_id="F1",
+        fuente_id=UUID("00000000-0000-4000-8000-000000000002"),
+        nivel=2,
+        tipo="informe_sunat",
+        titulo="SUNAT - Cronograma",
+        numero=None,
+        sigla=None,
+        referencia="Dic-2026",
+        texto="Cronograma 2026: RUC 4 y 5 vence el 22 Dic.",
+        url_oficial=(
+            "https://www.sunat.gob.pe/orientacion/cronogramas/"
+            "2026/cObligacionMensual2026.html"
+        ),
+        es_prueba=False,
+        tema=None,
+        postura=None,
+        vigente_desde=None,
+        vigente_hasta=None,
+        score=1.0,
+        similitud=None,
+        coincidencia_lexica=True,
+        origen="web",
+    )
+
+    async def local_con_fragmentos(*_args, **_kwargs):
+        return Recuperacion([local])
+
+    llamadas_web = 0
+
+    async def web_con_fragmentos(*_args, **_kwargs):
+        nonlocal llamadas_web
+        llamadas_web += 1
+        return Recuperacion([web])
+
+    monkeypatch.setattr("app.rag.service.recuperar", local_con_fragmentos)
+    monkeypatch.setattr("app.rag.service.recuperar_web", web_con_fragmentos)
+    monkeypatch.setattr(settings, "web_retrieval_enabled", True)
+
+    llm = FakeLLMProvider(
+        [
+            {
+                "respuesta": "La evidencia local no alcanza.",
+                "citas": [],
+                "conflicto": False,
+                "sin_evidencia": True,
+            },
+            {
+                "respuesta": "Según el cronograma, vence el 22 Dic [F1].",
+                "citas": [{"fragmento_id": "F1", "cita_textual": web.texto}],
+                "conflicto": False,
+                "sin_evidencia": False,
+            },
+        ]
+    )
+    resultado = await responder(
+        "¿Qué día declara una persona natural según su RUC?",
+        date(2026, 12, 10),
+        ProveedoresRAG(llm, FakeEmbeddingProvider()),
+        engine=object(),  # type: ignore[arg-type]
+    )
+    assert llamadas_web == 1
+    assert resultado["abstencion"] is False
+    assert resultado["modo"] == "redactado"
+    assert resultado["citas"][0]["url_oficial"] == web.url_oficial
+    assert resultado["citas"][0]["origen"] == "web"
+
+
+@pytest.mark.asyncio
+async def test_responder_mantiene_abstencion_si_la_web_tampoco_ayuda(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.rag.providers.fake import FakeEmbeddingProvider, FakeLLMProvider
+    from app.rag.service import ProveedoresRAG, responder
+
+    local = Fragmento(
+        id=1,
+        fragmento_id="F1",
+        fuente_id=UUID("00000000-0000-4000-8000-000000000001"),
+        nivel=2,
+        tipo="informe_sunat",
+        titulo="SUNAT - RUC",
+        numero=None,
+        sigla=None,
+        referencia=None,
+        texto="El RUC identifica a la persona natural ante SUNAT.",
+        url_oficial="https://www.sunat.gob.pe/",
+        es_prueba=False,
+        tema=None,
+        postura=None,
+        vigente_desde=None,
+        vigente_hasta=None,
+        score=1.0,
+        similitud=None,
+        coincidencia_lexica=True,
+    )
+
+    async def local_con_fragmentos(*_args, **_kwargs):
+        return Recuperacion([local])
+
+    llamadas_web = 0
+
+    async def web_sin_fragmentos(*_args, **_kwargs):
+        nonlocal llamadas_web
+        llamadas_web += 1
+        return Recuperacion([], motivo_abstencion="SIN_FRAGMENTOS")
+
+    monkeypatch.setattr("app.rag.service.recuperar", local_con_fragmentos)
+    monkeypatch.setattr("app.rag.service.recuperar_web", web_sin_fragmentos)
+    monkeypatch.setattr(settings, "web_retrieval_enabled", True)
+
+    llm = FakeLLMProvider(
+        [
+            {
+                "respuesta": "La evidencia local no alcanza.",
+                "citas": [],
+                "conflicto": False,
+                "sin_evidencia": True,
+            }
+        ]
+    )
+    resultado = await responder(
+        "¿Qué día declara una persona natural según su RUC?",
+        date(2026, 12, 10),
+        ProveedoresRAG(llm, FakeEmbeddingProvider()),
+        engine=object(),  # type: ignore[arg-type]
+    )
+    assert llamadas_web == 1
+    assert resultado["abstencion"] is True
+    assert resultado["motivo_abstencion"] == "EVIDENCIA_BAJA"
+
+
+@pytest.mark.asyncio
 async def test_recursive_crawl_acotado_dentro_de_sitios_permitidos(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

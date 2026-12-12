@@ -15,7 +15,7 @@ from app.rag.providers.base import (
     ProveedorRespuestaInvalidaError,
     ProveedorTimeoutError,
 )
-from app.rag.retrieve import Fragmento, NIVEL_ETIQUETAS, recuperar
+from app.rag.retrieve import Fragmento, NIVEL_ETIQUETAS, Recuperacion, recuperar
 from app.rag.validate import validar_respuesta
 from app.rag.web import recuperar_web
 
@@ -132,6 +132,73 @@ async def _generar_con_reintento_timeout(
     raise AssertionError("El bucle de reintento de timeout no devolvió ni lanzó.")
 
 
+async def _recuperar_web_si_habilitada(
+    pregunta: str, fecha: date
+) -> Recuperacion | None:
+    """Intenta la web sin convertir una fuente caída en un error de la API."""
+    if not settings.web_retrieval_enabled:
+        return None
+    try:
+        return await recuperar_web(
+            pregunta,
+            fecha,
+            maximo_paginas=settings.web_max_pages,
+        )
+    except Exception:
+        return None
+
+
+async def _responder_con_fragmentos(
+    pregunta: str,
+    fragmentos: list[Fragmento],
+    conflicto: bool,
+    llm: LLMProvider,
+) -> dict:
+    """Genera y valida con los fragmentos dados; devuelve abstención o extractivo."""
+    motivo_error = None
+    for _intento_validacion in range(2):
+        system, user = construir_prompt(pregunta, fragmentos, conflicto, motivo_error)
+        try:
+            salida = await _generar_con_reintento_timeout(llm, system, user)
+        except ProveedorTimeoutError:
+            return _extractivo(fragmentos, "MODELO_TIMEOUT", conflicto)
+        except ProveedorNoDisponibleError:
+            return _extractivo(fragmentos, "MODELO_NO_DISPONIBLE", conflicto)
+        except ProveedorRespuestaInvalidaError as exc:
+            motivo_error = str(exc)
+            continue
+
+        errores = validar_respuesta(salida, fragmentos, conflicto)
+        if errores:
+            motivo_error = " ".join(errores)
+            continue
+
+        conflicto_final = conflicto or salida["conflicto"]
+        if salida["sin_evidencia"]:
+            abstencion = _abstencion("EVIDENCIA_BAJA")
+            abstencion["respuesta"] = salida["respuesta"]
+            # Una abstención no afirma posturas: nunca arrastra el conflicto.
+            abstencion["fragmentos_usados"] = [
+                _fragmento_resumen(fragmento) for fragmento in fragmentos
+            ]
+            return abstencion
+        return {
+            "respuesta": salida["respuesta"],
+            "citas": _citas_desde_bd(salida, fragmentos),
+            "conflicto": conflicto_final,
+            "abstencion": False,
+            "motivo_abstencion": None,
+            "modo": "redactado",
+            "motivo_modo": None,
+            "fragmentos_usados": [
+                _fragmento_resumen(fragmento) for fragmento in fragmentos
+            ],
+        }
+
+    # Nunca se devuelve el último texto inválido ni sus supuestas citas.
+    return _extractivo(fragmentos, "VALIDACION_FALLIDA", conflicto)
+
+
 async def responder(
     pregunta: str,
     fecha_referencia: date | None = None,
@@ -159,67 +226,34 @@ async def responder(
             await engine.dispose()
     if recuperacion.motivo_abstencion:
         motivo_original = recuperacion.motivo_abstencion
-        if settings.web_retrieval_enabled:
-            try:
-                recuperacion_web = await recuperar_web(
-                    pregunta,
-                    fecha,
-                    maximo_paginas=settings.web_max_pages,
-                )
-            except Exception:
-                # Fuentes web no disponibles no convierten una abstención en error.
-                recuperacion_web = None
-            if recuperacion_web is not None and recuperacion_web.fragmentos:
-                recuperacion = recuperacion_web
+        recuperacion_web = await _recuperar_web_si_habilitada(pregunta, fecha)
+        if recuperacion_web is not None and recuperacion_web.fragmentos:
+            recuperacion = recuperacion_web
         if recuperacion.motivo_abstencion:
             return _abstencion(recuperacion.motivo_abstencion or motivo_original)
 
     fragmentos = recuperacion.fragmentos
-    motivo_error = None
-    for _intento_validacion in range(2):
-        system, user = construir_prompt(
-            pregunta, fragmentos, recuperacion.conflicto, motivo_error
-        )
-        try:
-            salida = await _generar_con_reintento_timeout(
-                proveedores.llm, system, user
+    resultado = await _responder_con_fragmentos(
+        pregunta,
+        fragmentos,
+        recuperacion.conflicto,
+        proveedores.llm,
+    )
+
+    # El LLM puede abstenerse aunque la BD devolvió fragmentos: la web es el
+    # último intento antes de renunciar. No se repite si ya se usó la web.
+    if (
+        resultado.get("motivo_abstencion") == "EVIDENCIA_BAJA"
+        and not any(fragmento.origen == "web" for fragmento in fragmentos)
+    ):
+        recuperacion_web = await _recuperar_web_si_habilitada(pregunta, fecha)
+        if recuperacion_web is not None and recuperacion_web.fragmentos:
+            resultado_web = await _responder_con_fragmentos(
+                pregunta,
+                recuperacion_web.fragmentos,
+                recuperacion_web.conflicto,
+                proveedores.llm,
             )
-        except ProveedorTimeoutError:
-            return _extractivo(fragmentos, "MODELO_TIMEOUT", recuperacion.conflicto)
-        except ProveedorNoDisponibleError:
-            return _extractivo(
-                fragmentos, "MODELO_NO_DISPONIBLE", recuperacion.conflicto
-            )
-        except ProveedorRespuestaInvalidaError as exc:
-            motivo_error = str(exc)
-            continue
-
-        errores = validar_respuesta(salida, fragmentos, recuperacion.conflicto)
-        if errores:
-            motivo_error = " ".join(errores)
-            continue
-
-        conflicto = recuperacion.conflicto or salida["conflicto"]
-        if salida["sin_evidencia"]:
-            abstencion = _abstencion("EVIDENCIA_BAJA")
-            abstencion["respuesta"] = salida["respuesta"]
-            # Una abstención no afirma posturas: nunca arrastra el conflicto.
-            abstencion["fragmentos_usados"] = [
-                _fragmento_resumen(fragmento) for fragmento in fragmentos
-            ]
-            return abstencion
-        return {
-            "respuesta": salida["respuesta"],
-            "citas": _citas_desde_bd(salida, fragmentos),
-            "conflicto": conflicto,
-            "abstencion": False,
-            "motivo_abstencion": None,
-            "modo": "redactado",
-            "motivo_modo": None,
-            "fragmentos_usados": [
-                _fragmento_resumen(fragmento) for fragmento in fragmentos
-            ],
-        }
-
-    # Nunca se devuelve el último texto inválido ni sus supuestas citas.
-    return _extractivo(fragmentos, "VALIDACION_FALLIDA", recuperacion.conflicto)
+            if not resultado_web.get("abstencion"):
+                return resultado_web
+    return resultado
