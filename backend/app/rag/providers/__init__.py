@@ -14,6 +14,7 @@ from app.rag.providers.fake import (
     FakeLLMProviderGuion,
     cargar_guion,
 )
+from app.rag.providers.modal import ModalEmbeddingProvider, ModalLLMProvider
 from app.rag.providers.ollama import OllamaEmbeddingProvider, OllamaLLMProvider
 from app.rag.providers.openai_compat import OpenAICompatibleLLMProvider
 
@@ -43,6 +44,15 @@ def crear_llm_provider() -> LLMProvider:
             settings.ollama_keep_alive,
             settings.llm_think,
             settings.llm_num_ctx,
+        )
+    if proveedor == "modal":
+        return ModalLLMProvider(
+            settings.modal_app_name,
+            settings.modal_llm_class,
+            settings.llm_model or "qwen3:4b",
+            think=settings.llm_think,
+            num_ctx=settings.llm_num_ctx,
+            timeout_seconds=settings.llm_timeout_seconds,
         )
     if proveedor in {"openai", "openai_compatible", "gemini", "groq"}:
         base_url = settings.llm_base_url.strip()
@@ -76,6 +86,13 @@ def crear_embedding_provider() -> EmbeddingProvider:
             settings.embed_model,
             settings.ollama_timeout_seconds,
             settings.ollama_keep_alive,
+        )
+    if settings.embed_provider == "modal":
+        return ModalEmbeddingProvider(
+            settings.modal_app_name,
+            settings.modal_llm_class,
+            settings.embed_model or "nomic-embed-text",
+            timeout_seconds=settings.llm_timeout_seconds,
         )
     if settings.embed_provider == "fake":
         return FakeEmbeddingProvider(settings.embed_model or "fake-embeddings-768")

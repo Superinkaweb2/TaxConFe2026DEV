@@ -1,0 +1,185 @@
+"""Proveedor LLM/embeddings via Modal (GPU remota, solo invocable dentro de Modal).
+
+No expone endpoint público: usa llamadas `.remote()` autenticadas por Modal.
+Se selecciona con LLM_PROVIDER=modal y/o EMBED_PROVIDER=modal.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from app.rag.providers.base import (
+    ProveedorNoDisponibleError,
+    ProveedorRespuestaInvalidaError,
+    ProveedorTimeoutError,
+    validar_embeddings,
+)
+
+
+def _extraer_json(texto: str) -> dict[str, Any]:
+    limpio = texto.strip()
+    if limpio.startswith("```"):
+        # Quita cercas ```json ... ``` si el modelo las incluyó.
+        lineas = limpio.splitlines()
+        if lineas and lineas[0].startswith("```"):
+            lineas = lineas[1:]
+        if lineas and lineas[-1].strip() == "```":
+            lineas = lineas[:-1]
+        limpio = "\n".join(lineas).strip()
+    inicio = limpio.find("{")
+    fin = limpio.rfind("}")
+    if inicio >= 0 and fin > inicio:
+        limpio = limpio[inicio : fin + 1]
+    try:
+        valor = json.loads(limpio)
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ProveedorRespuestaInvalidaError(
+            "El proveedor Modal no devolvió una generación JSON válida."
+        ) from exc
+    if not isinstance(valor, dict):
+        raise ProveedorRespuestaInvalidaError("El proveedor Modal no devolvió un objeto JSON.")
+    return valor
+
+
+def _clasificar_error(exc: Exception) -> ProveedorNoDisponibleError | ProveedorTimeoutError:
+    nombre = type(exc).__name__.lower()
+    mensaje = str(exc).lower()
+    if "timeout" in nombre or "timeout" in mensaje or "timed out" in mensaje:
+        return ProveedorTimeoutError("El proveedor Modal agotó el tiempo de espera.")
+    return ProveedorNoDisponibleError(
+        f"No se pudo obtener respuesta del proveedor Modal ({type(exc).__name__})."
+    )
+
+
+class ModalLLMProvider:
+    """Generación JSON delegada a la clase Modal `Llm` (GPU)."""
+
+    def __init__(
+        self,
+        app_name: str,
+        class_name: str,
+        model: str,
+        *,
+        think: bool = False,
+        num_ctx: int = 4096,
+        timeout_seconds: float = 120.0,
+    ) -> None:
+        self.app_name = app_name
+        self.class_name = class_name
+        self.model = model
+        self.think = think
+        self.num_ctx = num_ctx
+        self.timeout_seconds = timeout_seconds
+        self._llm = None
+
+    def _cliente(self):
+        if self._llm is None:
+            try:
+                import modal
+            except Exception as exc:  # pragma: no cover - depende de entorno
+                raise ProveedorNoDisponibleError(
+                    "El SDK de Modal no está instalado en este entorno."
+                ) from exc
+            try:
+                self._llm = modal.Cls.from_name(self.app_name, self.class_name)()
+            except Exception as exc:
+                raise ProveedorNoDisponibleError(
+                    "No se pudo localizar la clase LLM en Modal."
+                ) from exc
+        return self._llm
+
+    async def generate(self, system: str, user: str, schema: dict) -> dict:
+        mensajes = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        try:
+            cliente = self._cliente()
+            resultado = await asyncio.to_thread(
+                cliente.chat.remote,
+                messages=mensajes,
+                schema=schema,
+                think=self.think,
+                num_ctx=self.num_ctx,
+                timeout_seconds=self.timeout_seconds,
+            )
+        except (ProveedorNoDisponibleError, ProveedorTimeoutError, ProveedorRespuestaInvalidaError):
+            raise
+        except Exception as exc:
+            raise _clasificar_error(exc) from exc
+
+        if not isinstance(resultado, dict):
+            raise ProveedorRespuestaInvalidaError(
+                "El proveedor Modal devolvió una respuesta inválida."
+            )
+        content = resultado.get("content", "")
+        if not isinstance(content, str):
+            raise ProveedorRespuestaInvalidaError(
+                "El proveedor Modal devolvió contenido no textual."
+            )
+        return _extraer_json(content)
+
+
+class ModalEmbeddingProvider:
+    """Embeddings delegados a la clase Modal `Llm` (GPU)."""
+
+    def __init__(
+        self,
+        app_name: str,
+        class_name: str,
+        model: str,
+        *,
+        timeout_seconds: float = 120.0,
+    ) -> None:
+        self.app_name = app_name
+        self.class_name = class_name
+        self.model = model
+        self.timeout_seconds = timeout_seconds
+        self._llm = None
+
+    def _cliente(self):
+        if self._llm is None:
+            try:
+                import modal
+            except Exception as exc:  # pragma: no cover - depende de entorno
+                raise ProveedorNoDisponibleError(
+                    "El SDK de Modal no está instalado en este entorno."
+                ) from exc
+            try:
+                self._llm = modal.Cls.from_name(self.app_name, self.class_name)()
+            except Exception as exc:
+                raise ProveedorNoDisponibleError(
+                    "No se pudo localizar la clase LLM en Modal."
+                ) from exc
+        return self._llm
+
+    async def embed(self, textos: list[str]) -> list[list[float]]:
+        if not textos:
+            return []
+        vectores: list[list[float]] = []
+        for inicio in range(0, len(textos), 16):
+            lote = textos[inicio : inicio + 16]
+            try:
+                cliente = self._cliente()
+                resultado = await asyncio.to_thread(
+                    cliente.embed.remote,
+                    textos=lote,
+                    timeout_seconds=self.timeout_seconds,
+                )
+            except (ProveedorNoDisponibleError, ProveedorTimeoutError, ProveedorRespuestaInvalidaError):
+                raise
+            except Exception as exc:
+                raise _clasificar_error(exc) from exc
+            if not isinstance(resultado, dict) or "embeddings" not in resultado:
+                raise ProveedorRespuestaInvalidaError(
+                    "El proveedor Modal no devolvió embeddings válidos."
+                )
+            lote_vectores = resultado["embeddings"]
+            if not isinstance(lote_vectores, list):
+                raise ProveedorRespuestaInvalidaError(
+                    "El proveedor Modal no devolvió embeddings válidos."
+                )
+            vectores.extend(lote_vectores)
+        return validar_embeddings(vectores, len(textos))

@@ -94,6 +94,9 @@ class Settings(BaseSettings):
     ollama_url: str = "http://localhost:11434"
     ollama_timeout_seconds: float = 120.0
     ollama_keep_alive: str = "2m"
+    # Proveedor Modal (LLM_PROVIDER=modal / EMBED_PROVIDER=modal).
+    modal_app_name: str = "tax-con-fe"
+    modal_llm_class: str = "Llm"
     rag_min_similarity: float = 0.55
     rag_incluir_prueba: bool = True
 
