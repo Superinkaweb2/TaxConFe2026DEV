@@ -52,6 +52,8 @@ const MODO_CLASS: Record<string, string> = {
 };
 
 const CONTENEDOR_ASISTENTE = "mx-auto w-full max-w-5xl px-4 sm:px-6";
+const REINTENTOS_MAX = 3;
+const ESPERA_REINTENTO_MS = 20_000;
 
 class ApiError extends Error {
   status: number;
@@ -61,6 +63,31 @@ class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
   }
+}
+
+function esErrorReintentable(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return [408, 502, 503, 504].includes(err.status);
+  }
+  return err instanceof TypeError;
+}
+
+function esperar(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const alCancelar = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", alCancelar);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", alCancelar, { once: true });
+  });
 }
 
 async function leerDetalleError(response: Response): Promise<string | null> {
@@ -397,6 +424,8 @@ function AsistentePanel() {
   const [mensajes, setMensajes] = useState<Mensaje[]>([]);
   const [pregunta, setPregunta] = useState("");
   const [enviando, setEnviando] = useState(false);
+  const [calentando, setCalentando] = useState(true);
+  const [estadoEspera, setEstadoEspera] = useState<string | null>(null);
 
   const [fuentes, setFuentes] = useState<FuenteCorpus[]>([]);
   const [fuentesCargando, setFuentesCargando] = useState(true);
@@ -548,50 +577,71 @@ function AsistentePanel() {
     ]);
     setPregunta("");
     setEnviando(true);
+    setEstadoEspera("Consultando fuentes...");
 
     const controller = new AbortController();
     solicitudRef.current = controller;
 
     try {
-      const response = await apiFetch(
-        `/empresas/${empresaId}/chat`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ pregunta: limpio }),
-          signal: controller.signal,
-        },
-      );
-
-      if (controller.signal.aborted) return;
-
-      if (!response.ok) {
-        if (response.status === 401) {
-          clearToken();
-          router.replace("/login");
-          return;
+      for (let intento = 0; intento <= REINTENTOS_MAX; intento += 1) {
+        if (intento > 0) {
+          setEstadoEspera("El modelo sigue calentando, reintentando...");
+          await esperar(ESPERA_REINTENTO_MS, controller.signal);
+          if (controller.signal.aborted) return;
         }
-        if (response.status === 403) {
-          setProhibido(true);
-          return;
+
+        let response: Response;
+        try {
+          response = await apiFetch(`/empresas/${empresaId}/chat`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ pregunta: limpio }),
+            signal: controller.signal,
+          });
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          if (esErrorReintentable(err) && intento < REINTENTOS_MAX) {
+            continue;
+          }
+          throw err;
         }
-        const detalle = await leerDetalleError(response);
-        throw new ApiError(
-          response.status,
-          detalle ?? "No se pudo consultar el asistente.",
-        );
+
+        if (controller.signal.aborted) return;
+
+        if (!response.ok) {
+          if (response.status === 401) {
+            clearToken();
+            router.replace("/login");
+            return;
+          }
+          if (response.status === 403) {
+            setProhibido(true);
+            return;
+          }
+          const detalle = await leerDetalleError(response);
+          const error = new ApiError(
+            response.status,
+            detalle ?? "No se pudo consultar el asistente.",
+          );
+          if (esErrorReintentable(error) && intento < REINTENTOS_MAX) {
+            continue;
+          }
+          throw error;
+        }
+
+        const data = (await response.json()) as RespuestaAsistente;
+        if (controller.signal.aborted) return;
+        setCalentando(false);
+        const idAsistente = nuevoId();
+        setMensajes((prev) => [
+          ...prev,
+          { id: idAsistente, rol: "asistente", respuesta: data },
+        ]);
+        return;
       }
-
-      const data = (await response.json()) as RespuestaAsistente;
-      if (controller.signal.aborted) return;
-      const idAsistente = nuevoId();
-      setMensajes((prev) => [
-        ...prev,
-        { id: idAsistente, rol: "asistente", respuesta: data },
-      ]);
     } catch (err) {
       if (
         controller.signal.aborted ||
@@ -599,16 +649,21 @@ function AsistentePanel() {
       ) {
         return;
       }
-      const textoError =
-        err instanceof ApiError
-          ? err.message
-          : "No se pudo consultar el asistente. Revisa la conexión con la API.";
+      let textoError =
+        "No se pudo consultar el asistente. Revisa la conexión con la API.";
+      if (err instanceof ApiError) {
+        textoError = err.message;
+      } else if (esErrorReintentable(err)) {
+        textoError =
+          "El modelo sigue calentando. Espera unos minutos y vuelve a intentar.";
+      }
       const idError = nuevoId();
       setMensajes((prev) => [
         ...prev,
         { id: idError, rol: "error", texto: textoError },
       ]);
     } finally {
+      setEstadoEspera(null);
       if (!controller.signal.aborted) setEnviando(false);
       if (solicitudRef.current === controller) solicitudRef.current = null;
     }
@@ -764,6 +819,16 @@ function AsistentePanel() {
           </div>
         </header>
 
+        {calentando ? (
+          <div
+            role="status"
+            data-testid="calentando"
+            className="mt-4 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900"
+          >
+            Calentando el modelo, la primera vez puede tardar unos 3 minutos.
+          </div>
+        ) : null}
+
         <FuentesPanel
           fuentes={fuentes}
           cargando={fuentesCargando}
@@ -843,7 +908,7 @@ function AsistentePanel() {
               className="flex items-center gap-2 rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-600 shadow-sm"
             >
               <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-500" />
-              Consultando fuentes...
+              {estadoEspera ?? "Consultando fuentes..."}
             </div>
           ) : null}
 

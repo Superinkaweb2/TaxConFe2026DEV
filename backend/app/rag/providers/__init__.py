@@ -49,7 +49,7 @@ def crear_llm_provider() -> LLMProvider:
         return ModalLLMProvider(
             settings.modal_app_name,
             settings.modal_llm_class,
-            settings.llm_model or "qwen3:4b",
+            settings.llm_model or "qwen3:4b-instruct-2507-q4_K_M",
             think=settings.llm_think,
             num_ctx=settings.llm_num_ctx,
             timeout_seconds=settings.llm_timeout_seconds,

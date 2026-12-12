@@ -1,7 +1,18 @@
+import re
 from typing import Protocol
 
 
 EMBEDDING_DIMENSIONES = 768
+
+_PATRON_THINK = re.compile(
+    r"<think(?:ing)?\b[^>]*>.*?</think(?:ing)?\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def quitar_bloques_think(texto: str) -> str:
+    """Elimina bloques de razonamiento que algunos modelos añaden al contenido."""
+    return _PATRON_THINK.sub("", texto)
 
 
 class ProveedorError(RuntimeError):

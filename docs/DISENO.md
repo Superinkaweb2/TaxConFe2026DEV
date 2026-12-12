@@ -483,7 +483,7 @@ async def health():
 
 - **Frontend:** Vercel (Next.js, Root rontend). Redeploy por push a GitHub.
 - **API:** Modal, app 	ax-con-fe, función web pi (CPU 1 core / 2 GB, scaledown_window=60, max_containers=1). Sin Redis/worker: cargas y cruces no disponibles en demo.
-- **LLM/embeddings:** Modal clase Llm (GPU T4, 2 CPU / 8 GB, scaledown_window=120, max_containers=1, timeout 600). Ollama dentro de la imagen con modelos baked: qwen3:4b (LLM) y 
+- **LLM/embeddings:** Modal clase Llm (GPU T4, 2 CPU / 8 GB, scaledown_window=300 (temporal por presentación), max_containers=1, timeout 600). Ollama dentro de la imagen con modelos baked: qwen3:4b-instruct-2507-q4_K_M (LLM) y 
 omic-embed-text (embeddings 768). Sin endpoint web público; la API la invoca por .remote() (autenticación Modal).
 - **BD:** Neon PostgreSQL con pgvector. Migraciones aplicadas con modal run modal_app.py::migrar.
 - **Auth:** Auth0. Login local deshabilitado (LOCAL_LOGIN_ENABLED=false).

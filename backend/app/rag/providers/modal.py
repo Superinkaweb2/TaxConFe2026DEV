@@ -14,12 +14,13 @@ from app.rag.providers.base import (
     ProveedorNoDisponibleError,
     ProveedorRespuestaInvalidaError,
     ProveedorTimeoutError,
+    quitar_bloques_think,
     validar_embeddings,
 )
 
 
 def _extraer_json(texto: str) -> dict[str, Any]:
-    limpio = texto.strip()
+    limpio = quitar_bloques_think(texto).strip()
     if limpio.startswith("```"):
         # Quita cercas ```json ... ``` si el modelo las incluyó.
         lineas = limpio.splitlines()
@@ -89,6 +90,15 @@ class ModalLLMProvider:
                     "No se pudo localizar la clase LLM en Modal."
                 ) from exc
         return self._llm
+
+    async def _calentar(self) -> None:
+        """Lanza el calentamiento en Modal sin esperar la respuesta."""
+        try:
+            cliente = self._cliente()
+            await asyncio.to_thread(cliente.warmup.spawn)
+        except Exception:
+            # El calentamiento es best-effort: la consulta normal lo reintenta.
+            return
 
     async def generate(self, system: str, user: str, schema: dict) -> dict:
         mensajes = [

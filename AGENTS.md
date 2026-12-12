@@ -28,9 +28,9 @@ Diseño completo: `docs/DISENO.md`. Lista de tareas: `docs/TAREAS.md`.
 12. **Secretos:** nunca leer ni imprimir `.env`, `.env.modal*` ni tokens/keys. No subir secretos al repo.
 
 ## Stack
-- Local/dev: Python 3.11+, FastAPI, SQLAlchemy 2 async + asyncpg, Alembic, pydantic-settings, pandas/openpyxl, ARQ + Redis, MinIO (S3), PostgreSQL 16 + pgvector, Ollama (`qwen3:4b` LLM, `nomic-embed-text` embeddings, 768 dims), Next.js (App Router) + Tailwind, pytest.
+- Local/dev: Python 3.11+, FastAPI, SQLAlchemy 2 async + asyncpg, Alembic, pydantic-settings, pandas/openpyxl, ARQ + Redis, MinIO (S3), PostgreSQL 16 + pgvector, Ollama (`qwen3:4b-instruct-2507-q4_K_M` LLM, `nomic-embed-text` embeddings, 768 dims), Next.js (App Router) + Tailwind, pytest.
 - Demo cloud (mínimo costo): Frontend en Vercel (push a GitHub redeploya), API en Modal (`app=tax-con-fe`, función web `api`), BD en Neon (PostgreSQL+pgvector), login Auth0. Sin Redis/worker en demo.
-- Modal: `api` en CPU pequeña (scale-to-zero) y clase `Llm` en GPU T4 (scale-to-zero) solo invocable por Modal (`.remote()`), sin endpoint web público. Modelos Apache-2.0/MIT: `qwen3:4b` y `nomic-embed-text`.
+- Modal: `api` en CPU pequeña (scale-to-zero) y clase `Llm` en GPU T4 (scale-to-zero) solo invocable por Modal (`.remote()`), sin endpoint web público. Modelos Apache-2.0/MIT: `qwen3:4b-instruct-2507-q4_K_M` y `nomic-embed-text`.
 
 ## Estructura (monorepo)
 ```

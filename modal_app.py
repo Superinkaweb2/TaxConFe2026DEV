@@ -81,7 +81,7 @@ imagen_llm = (
         "ollama serve & "
         "pid=$!; "
         "sleep 8; "
-        "ollama pull qwen3:4b; "
+        "ollama pull qwen3:4b-instruct-2507-q4_K_M; "
         "ollama pull nomic-embed-text; "
         "kill $pid || true; wait $pid || true"
     )
@@ -104,7 +104,8 @@ secreto = modal.Secret.from_name(NOMBRE_SECRETO)
     cpu=2,
     memory=8192,
     timeout=600,
-    scaledown_window=120,
+    # Presentación: 5 min para tolerar el arranque en frío. Volver a 120 al terminar.
+    scaledown_window=300,
     max_containers=1,
 )
 class Llm:
@@ -134,18 +135,64 @@ class Llm:
         else:
             raise RuntimeError("Ollama no arrancó a tiempo")
 
+        self.model = os.environ.get(
+            "LLM_MODEL", "qwen3:4b-instruct-2507-q4_K_M"
+        )
+        self.embed_model = os.environ.get("EMBED_MODEL", "nomic-embed-text")
+
         # Asegura modelos (por si el cache de build no los incluyó).
         r = requests.get("http://127.0.0.1:11434/api/tags", timeout=10)
         nombres = {m.get("name", "") for m in r.json().get("models", [])}
-        if not any("qwen3:4b" in n for n in nombres):
-            subprocess.run(["ollama", "pull", "qwen3:4b"], check=True, timeout=900)
-        if not any("nomic-embed-text" in n for n in nombres):
+        if not any(self.model in n for n in nombres):
+            subprocess.run(["ollama", "pull", self.model], check=True, timeout=900)
+        if not any(self.embed_model in n for n in nombres):
             subprocess.run(
-                ["ollama", "pull", "nomic-embed-text"], check=True, timeout=600
+                ["ollama", "pull", self.embed_model], check=True, timeout=600
             )
 
-        self.model = os.environ.get("LLM_MODEL", "qwen3:4b")
-        self.embed_model = os.environ.get("EMBED_MODEL", "nomic-embed-text")
+        # Carga real de ambos modelos y primer procesamiento, para que el
+        # arranque en frío ocurra aquí y no en la primera pregunta.
+        self._calentar_modelos()
+
+    def _calentar_modelos(self) -> None:
+        import requests
+
+        # Embeddings cortos; nomic-embed-text solo soporta 2048 de contexto.
+        requests.post(
+            "http://127.0.0.1:11434/api/embed",
+            json={
+                "model": self.embed_model,
+                "input": ["calentamiento"],
+                "keep_alive": "10m",
+                "options": {"num_ctx": 2048},
+            },
+            timeout=120,
+        ).raise_for_status()
+
+        # Chat con ~600 tokens y respuesta corta, con el num_ctx de producción.
+        texto = "Texto de calentamiento para cargar el modelo en memoria. " * 45
+        requests.post(
+            "http://127.0.0.1:11434/api/chat",
+            json={
+                "model": self.model,
+                "messages": [{"role": "user", "content": texto}],
+                "stream": False,
+                "think": False,
+                "keep_alive": "10m",
+                "options": {
+                    "temperature": 0,
+                    "num_ctx": 4096,
+                    "num_predict": 8,
+                },
+            },
+            timeout=300,
+        ).raise_for_status()
+
+    @modal.method()
+    def warmup(self) -> str:
+        """Precarga modelos y el primer prompt; lo invoca la API al abrir el chat."""
+        self._calentar_modelos()
+        return "ok"
 
     @modal.method()
     def chat(
@@ -186,7 +233,12 @@ class Llm:
 
         resp = requests.post(
             "http://127.0.0.1:11434/api/embed",
-            json={"model": self.embed_model, "input": textos, "keep_alive": "5m"},
+            json={
+                "model": self.embed_model,
+                "input": textos,
+                "keep_alive": "5m",
+                "options": {"num_ctx": 2048},
+            },
             timeout=timeout_seconds,
         )
         resp.raise_for_status()

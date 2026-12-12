@@ -5,14 +5,14 @@ Guía para la demo gratuita/mínimo costo de **Tax con Fe**. Usa solo datos fict
 ## Arquitectura (demo)
 - **Frontend:** Vercel (Next.js). Se redespliega al hacer `git push` a GitHub.
 - **API:** Modal (`app=tax-con-fe`, función web `api`). CPU pequeña, scale-to-zero.
-- **LLM/embeddings:** Modal clase `Llm` (GPU T4) con Ollama + `qwen3:4b` + `nomic-embed-text` (768 dims). Scale-to-zero. **Sin endpoint web público**: solo se invoca internamente desde la API por `.remote()` (autenticación de Modal).
+- **LLM/embeddings:** Modal clase `Llm` (GPU T4) con Ollama + `qwen3:4b-instruct-2507-q4_K_M` + `nomic-embed-text` (768 dims). Scale-to-zero. **Sin endpoint web público**: solo se invoca internamente desde la API por `.remote()` (autenticación de Modal).
 - **BD:** Neon PostgreSQL (+pgvector). Migraciones ya aplicadas; corpus se ingesta aparte.
 - **Auth:** Auth0 (login normal). `LOCAL_LOGIN_ENABLED=false`.
 
 ### Limitaciones de esta demo
 - **Sin Redis ni worker ARQ.** Cargas de archivos y cruces **NO funcionan** en la demo cloud.
 - **Solo asistente RAG / consulta** (y pantallas que no dependan de worker).
-- La primera consulta puede demorar porque la GPU arranca en frío (normal en scale-to-zero).
+- Al abrir el asistente se calientan los modelos en la GPU. La primera vez puede tardar unos 3 minutos (normal en scale-to-zero); la UI avisa y reintenta sola si la consulta agota el tiempo.
 - Usa solo datos ficticios. No subir datos reales.
 
 ## Costos y cómo apagar todo (mínimo gasto)
@@ -41,7 +41,7 @@ Crear/actualizar en Modal (Dashboard → Secrets → `chullpi-env`) con **estos 
 | `AUTH0_CLIENT_ID` | Client ID de la app Auth0 |
 | `SUPERADMIN_EMAILS` | tu correo admin (coma si varios) |
 | `LLM_PROVIDER` | `modal` |
-| `LLM_MODEL` | `qwen3:4b` |
+| `LLM_MODEL` | `qwen3:4b-instruct-2507-q4_K_M` |
 | `EMBED_PROVIDER` | `modal` |
 | `EMBED_MODEL` | `nomic-embed-text` |
 | `LLM_TIMEOUT_SECONDS` | `120` |

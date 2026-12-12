@@ -9,6 +9,7 @@ from app.rag.providers.base import (
     ProveedorNoDisponibleError,
     ProveedorRespuestaInvalidaError,
     ProveedorTimeoutError,
+    quitar_bloques_think,
     validar_embeddings,
 )
 
@@ -88,7 +89,10 @@ class OllamaLLMProvider:
                 self.registro.agregar(fase=fase, tipo="ok", inicio=inicio)
                 return body
             content = body["message"]["content"]
-            resultado = json.loads(content) if isinstance(content, str) else content
+            if isinstance(content, str):
+                resultado = json.loads(quitar_bloques_think(content))
+            else:
+                resultado = content
         except httpx.TimeoutException as exc:
             self.registro.agregar(
                 fase=fase,
@@ -221,6 +225,7 @@ class OllamaEmbeddingProvider:
                             "model": self.model,
                             "input": lote,
                             "keep_alive": self.keep_alive,
+                            "options": {"num_ctx": 2048},
                         },
                     )
                     response.raise_for_status()
