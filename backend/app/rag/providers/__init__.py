@@ -41,6 +41,8 @@ def crear_llm_provider() -> LLMProvider:
             settings.llm_model,
             settings.ollama_timeout_seconds,
             settings.ollama_keep_alive,
+            settings.llm_think,
+            settings.llm_num_ctx,
         )
     if proveedor in {"openai", "openai_compatible", "gemini", "groq"}:
         base_url = settings.llm_base_url.strip()

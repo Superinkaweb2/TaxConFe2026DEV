@@ -63,6 +63,7 @@ def _fragmento_resumen(fragmento: Fragmento) -> dict:
         "numero": fragmento.numero,
         "referencia": fragmento.referencia,
         "score": fragmento.score,
+        "origen": fragmento.origen,
     }
 
 
@@ -81,6 +82,7 @@ def _cita_desde_bd(fragmento: Fragmento, texto: str) -> dict:
         "url_oficial": fragmento.url_oficial,
         "es_prueba": fragmento.es_prueba,
         "cita_textual": texto,
+        "origen": fragmento.origen,
     }
 
 

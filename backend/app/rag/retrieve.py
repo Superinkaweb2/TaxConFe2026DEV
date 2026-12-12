@@ -44,6 +44,7 @@ class Fragmento:
     score: float
     similitud: float | None
     coincidencia_lexica: bool
+    origen: str = "corpus"
 
 
 @dataclass(frozen=True)

@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     web_search_provider: str = ""       # vacío | auto | brave | bing | gobpe
     web_search_api_key: str = ""
     web_max_pages: int = 3
+    # Ruta al YAML de dominios permitidos (útil dentro de contenedores).
+    sitios_permitidos_path: str = ""
 
     llm_provider: str = "ollama"
     llm_model: str = ""
@@ -84,6 +86,9 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 120.0
     llm_max_tokens: int = 1024
     llm_json_mode: bool = True
+    # Ollama/qwen3: thinking desactivado por defecto para no romper JSON estructurado.
+    llm_think: bool = False
+    llm_num_ctx: int = 4096
     embed_provider: str = "ollama"
     embed_model: str = ""
     ollama_url: str = "http://localhost:11434"

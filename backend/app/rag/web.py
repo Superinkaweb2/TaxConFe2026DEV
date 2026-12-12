@@ -24,7 +24,12 @@ from app.rag.retrieve import Fragmento, Recuperacion, _seleccionar_para_contexto
 from app.rag.validate import normalizar
 from scripts.importar_fuentes import ErrorContenido, extraer_texto_pdf, procesar_respuesta
 
-SITIOS_PERMITIDOS = REPO_ROOT / "corpus" / "sitios_permitidos.yaml"
+SITIOS_PERMITIDOS_DEFAULT = REPO_ROOT / "corpus" / "sitios_permitidos.yaml"
+
+
+def _ruta_sitios_permitidos() -> Path:
+    configurada = settings.sitios_permitidos_path.strip()
+    return Path(configurada) if configurada else SITIOS_PERMITIDOS_DEFAULT
 MAX_PAGINA_BYTES = 10_000_000
 MAX_PAGINAS = 3
 PROFUNDIDAD_WEB = 1
@@ -120,7 +125,7 @@ def _puntuar(pregunta: str, texto: str) -> float:
 @lru_cache(maxsize=1)
 def _dominios_permitidos() -> tuple[str, ...]:
     try:
-        crudo = yaml.safe_load(Path(SITIOS_PERMITIDOS).read_text(encoding="utf-8"))
+        crudo = yaml.safe_load(_ruta_sitios_permitidos().read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         return ()
     if isinstance(crudo, dict):
@@ -603,6 +608,7 @@ def _fragmentos_pagina(
                 score=_puntuar(pregunta, chunk.texto),
                 similitud=None,
                 coincidencia_lexica=True,
+                origen="web",
             )
         )
     return fragmentos

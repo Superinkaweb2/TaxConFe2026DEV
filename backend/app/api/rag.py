@@ -1,5 +1,6 @@
 """API del asistente: RBAC, conexión RAG restringida y auditoría append-only."""
 
+import asyncio
 import ipaddress
 import json
 from datetime import date
@@ -181,6 +182,23 @@ async def consultar_chat(
         proveedores.llm.model,
     )
     return resultado
+
+
+@router.post("/asistente/calentar")
+async def calentar_asistente(
+    _user: CurrentUser = Depends(require_role(*ROLES_CHAT)),
+    proveedores: ProveedoresRAG = Depends(get_rag_providers),
+) -> dict:
+    async def _warm() -> None:
+        try:
+            calentar = getattr(proveedores.llm, "_calentar", None)
+            if calentar is not None:
+                await calentar()
+        except Exception:
+            return
+
+    asyncio.create_task(_warm())
+    return {"ok": True, "estado": "calentando"}
 
 
 @router.get("/corpus/fuentes", response_model=list[FuenteResponse])

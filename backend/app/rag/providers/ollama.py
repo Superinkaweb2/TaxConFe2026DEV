@@ -56,6 +56,8 @@ class OllamaLLMProvider:
         model: str,
         timeout_seconds: float = 120.0,
         keep_alive: str = "2m",
+        think: bool = False,
+        num_ctx: int = 4096,
     ) -> None:
         if not model:
             raise ValueError("LLM_MODEL debe estar configurado para usar Ollama.")
@@ -63,6 +65,8 @@ class OllamaLLMProvider:
         self.model = model
         self.timeout_seconds = timeout_seconds
         self.keep_alive = keep_alive
+        self.think = think
+        self.num_ctx = num_ctx
         self._semaforo = asyncio.Semaphore(1)
         self._calentado = False
         self._lock_calentamiento = asyncio.Lock()
@@ -155,8 +159,9 @@ class OllamaLLMProvider:
                 "model": self.model,
                 "messages": [{"role": "user", "content": "Responde solo: ok"}],
                 "stream": False,
+                "think": self.think,
                 "keep_alive": self.keep_alive,
-                "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 1},
+                "options": {"temperature": 0, "num_ctx": self.num_ctx, "num_predict": 1},
             }
             async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
                 await self._pedir(
@@ -172,9 +177,10 @@ class OllamaLLMProvider:
                 {"role": "user", "content": user},
             ],
             "stream": False,
+            "think": self.think,
             "format": schema,
             "keep_alive": self.keep_alive,
-            "options": {"temperature": 0, "num_ctx": 4096},
+            "options": {"temperature": 0, "num_ctx": self.num_ctx},
         }
         async with self._semaforo:
             await self._calentar()

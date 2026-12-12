@@ -121,6 +121,7 @@ function BadgeModo({ modo }: { modo: string }) {
 function CitaCard({ cita }: { cita: CitaAsistente }) {
   const nivelClase =
     NIVEL_CLASS[cita.nivel] ?? "border-zinc-200 bg-zinc-100 text-zinc-700";
+  const esWeb = cita.origen === "web";
   return (
     <li className="rounded-xl border border-zinc-200 bg-white p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -129,6 +130,11 @@ function CitaCard({ cita }: { cita: CitaAsistente }) {
         >
           {cita.nivel_etiqueta}
         </span>
+        {esWeb ? (
+          <span className="inline-flex rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-800">
+            Fuente web · no verificada
+          </span>
+        ) : null}
         {cita.es_prueba ? (
           <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
             Documento ficticio de prueba
@@ -407,6 +413,17 @@ function AsistentePanel() {
     secuenciaRef.current += 1;
     return `mensaje-${secuenciaRef.current}`;
   }
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return;
+    void apiFetch("/asistente/calentar", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {
+      // Calentamiento best-effort: no bloquea la pantalla.
+    });
+  }, []);
 
   useEffect(() => {
     let cancelado = false;

@@ -16,6 +16,7 @@ export type CitaAsistente = {
   url_oficial: string | null;
   es_prueba: boolean;
   cita_textual: string;
+  origen?: "corpus" | "web" | string;
 };
 
 export type FragmentoUsado = {
