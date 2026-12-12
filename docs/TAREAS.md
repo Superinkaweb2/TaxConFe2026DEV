@@ -88,3 +88,59 @@ Las tareas detalladas de cada día las redacta Claude (con los formatos reales d
 - Diseño del chat (UX, historial, streaming si aplica).
 - Historial de chats por usuario/empresa.
 
+## Roles y entrenamiento supervisado
+
+Diseño de referencia: `docs/DISENO.md` §9. La IA no se reentrena; se mejora únicamente con respuestas, correcciones, documentos, sinónimos/typos y enlaces oficiales aprobados. Cliente = solo consulta; especialista/entrenador (4-5) = consulta y propone; supervisor/revisor = revisa, comenta y aprueba/rechaza; superadmin = evalúa cualitativamente resultados. Ninguna aprobación activa `verificado: true` sin decisión humana explícita del supervisor.
+
+> **Bloqueo pendiente del gerente:** confirmar por escrito el significado exacto de **Guardar**, **Borrar** y **Corregir**: objeto afectado, estado resultante, alcance, borrado lógico/físico, posibilidad de deshacer y qué se envía a revisión. No implementar esos botones ni sus transiciones mientras esta definición esté pendiente.
+
+### Fase A — Enlaces oficiales y normalización
+
+**T7.A Enlaces directos, typos y citas visibles**
+
+Crear en Neon la tabla de enlaces oficiales (`nombre`, `url`, `sinonimos`, revisión/vigencia) y la tabla de normalización de consultas, ambas con aprobación supervisada y auditoría. Normalizar antes de recuperar, incluyendo inicialmente `lwy → ley` y `delarscion → declaración`. Resolver «dame el link/enlace/url/hipervínculo de X» directamente desde enlaces aprobados, sin LLM. Convertir `[F#]` en notas clicables a sus citas u ocultarlos solo cuando la cita ya esté visible, sin tocar el validador.
+
+**Infraestructura nueva requerida:** migraciones/tablas en Neon y mantenimiento supervisado. Reutiliza Auth0, API Modal y frontend Vercel. **No requiere Redis, worker, almacenamiento externo ni otro servicio.**
+
+**Criterios de aceptación:**
+1. Una URL solo se publica si es HTTPS, pertenece a un dominio permitido y tiene aprobación del supervisor; borradores/rechazados nunca se devuelven como oficiales.
+2. Para cada forma «link», «enlace», «url» e «hipervínculo», una coincidencia aprobada devuelve el enlace clicable y una prueba con espía confirma **cero llamadas al LLM**. Una consulta sin coincidencia no inventa URL.
+3. `lwy` y `delarscion` se normalizan como se indicó; las equivalencias no aprobadas no se aplican y una pregunta que pide explicación no se confunde con una solicitud de enlace.
+4. Los `[F#]` no quedan como texto suelto: abren su cita o desaparecen cuando la tarjeta de cita correspondiente está disponible. Las citas y el validador siguen intactos.
+5. Cliente no administra enlaces/sinónimos; entrenador propone pero no se autoaprueba; supervisor decide. `pytest`, lint y build en verde.
+
+### Fase B — Evaluación, aprobación y panel de actividad
+
+**T7.B Guardar/Borrar/Corregir y supervisión en Neon**
+
+Implementar las acciones de evaluación solo después de resolver el bloqueo del gerente. Registrar propuestas, versiones, correcciones, decisiones y comentarios en Neon; publicar para futuras consultas únicamente respuestas/correcciones aprobadas. Añadir panel del supervisor con actividad por especialista y período, archivos pendientes cuando exista la fase C y visión cualitativa para superadmin.
+
+**Infraestructura nueva requerida:** tablas/migraciones en Neon y vistas en el frontend actual; roles/claims en el Auth0 existente. **No requiere Redis ni workers**, porque las operaciones son escrituras cortas. No se habilita almacenamiento de archivos en esta fase.
+
+**Criterios de aceptación:**
+1. La especificación confirmada de Guardar/Borrar/Corregir queda anexada y las transiciones implementadas coinciden exactamente con ella; la historia y `bitacora` permanecen append-only.
+2. Cliente recibe 403/sin controles para evaluar, subir o aprobar. Los 4-5 entrenadores consultan y proponen, pero no pueden aprobar su propio trabajo. Supervisor aprueba/rechaza y comenta; superadmin accede al análisis cualitativo.
+3. Solo respuestas y correcciones aprobadas se publican como conocimiento; rechazos y borradores no mejoran ni contaminan el contexto. Cada versión conserva autor, revisor, fecha, comentario y consulta de origen.
+4. El panel filtra por especialista/período/estado y muestra propuestas, pendientes, aprobaciones, rechazos, correcciones y comentarios sin exponer datos de otra empresa (RLS verificada con dos empresas).
+5. Una prueba demuestra que el flujo funciona sin Redis. `verificado: true` permanece desactivado salvo decisión expresa e independiente del supervisor. `pytest`, lint y build en verde.
+
+### Fase C — Subida de archivos en cuarentena e ingesta aprobada
+
+**T7.C1 Carga externa, hash y antivirus**
+
+Permitir al entrenador archivos de hasta 1 GB mediante URL prefirmada a almacenamiento externo privado de cuarentena. Validar tamaño real, tipo y `sha256`; escanear con ClamAV en worker y registrar estados, firma y errores. No escribir en el corpus oficial durante la carga o el escaneo.
+
+**T7.C2 Revisión, aprobación e ingesta asíncrona**
+
+El supervisor revisa el archivo limpio, comenta y aprueba/rechaza. Solo la aprobación habilita otro job de ingesta idempotente desde la zona aprobada. La verificación es una decisión expresa adicional del supervisor, nunca un efecto automático de subir, escanear o aprobar. Los archivos rechazados o infectados nunca llegan al corpus oficial.
+
+**Infraestructura nueva requerida:** almacenamiento S3-compatible con cuarentena y zona aprobada separadas (R2 recomendado; B2 como alternativa a cotizar), Redis compatible con ARQ/TLS, workers de escaneo e ingesta, ClamAV con firmas actualizadas y metadatos en Neon. **Esta fase sí requiere Redis y worker**; sin ellos la carga queda deshabilitada. Costos y supuestos: `docs/DISENO.md` §9.5 (100 GB ≈ USD 1.50/mes en R2 antes de capa gratuita/operaciones; Redis puede iniciar en capa gratuita; worker/embeddings variable por medir).
+
+**Criterios de aceptación:**
+1. Un archivo de 1 GB se sube directo al almacenamiento sin cargar su contenido completo en memoria de la API; uno que exceda el límite se rechaza. El bucket no es público y las rutas de cuarentena nunca coinciden con el corpus oficial.
+2. Un archivo de prueba malicioso reconocido por ClamAV y uno corrupto quedan bloqueados; en ambos casos no existe ingesta ni publicación. Un limpio pasa a `pendiente_revision`, con hash, resultado, firma antivirus y fecha auditados.
+3. Cliente no puede subir; entrenador sí, sin aprobar; solo supervisor revisa/aprueba/rechaza y comenta. Reintentar el mismo hash no duplica objetos, jobs ni fuentes.
+4. Sin aprobación no hay job de ingesta; tras aprobar, la ingesta ocurre únicamente en worker. `verificado: true` solo aparece cuando el supervisor lo decidió expresamente y queda su identidad/fecha en auditoría.
+5. Las pruebas cubren los estados `cuarentena`, `escaneando`, `pendiente_revision`, `rechazado`, `aprobado_pendiente_ingesta`, `ingestando`, `ingestado` y `error`; una caída/reintento no salta estados ni duplica conocimiento.
+6. Se ejecuta un piloto con archivos reales autorizados para medir minutos/costo de escaneo e ingesta, se documenta la retención/eliminación de rechazados y se actualiza el costo estimado antes de producción. `pytest`, lint y build en verde.
+

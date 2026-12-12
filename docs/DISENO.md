@@ -492,3 +492,79 @@ omic-embed-text (embeddings 768). Sin endpoint web público; la API la invoca po
 omic-embed-text). No se ingesta desde Modal.
 - **Configuración:** proveedores LLM_PROVIDER/EMBED_PROVIDER seleccionables (ollama local, modal en demo).
 - **Costo:** scale-to-zero en Modal; evitar deploys/pruebas repetidas; apagar borrando app/secret cuando no se use.
+
+## 9. Roles y entrenamiento supervisado
+
+### 9.1 Alcance y gobierno del conocimiento
+
+La IA **no se reentrena**: no se ajustan pesos, no se ejecuta fine-tuning y ninguna conversación modifica automáticamente el modelo. La mejora se produce al recuperar conocimiento curado y aprobado procedente de cinco vías:
+
+1. Respuestas guardadas y aprobadas.
+2. Correcciones aprobadas, conservando la versión anterior y la relación con la consulta original.
+3. Documentos aprobados e ingestados después de cuarentena.
+4. Tabla de sinónimos y errores tipográficos aprobados.
+5. Tabla de enlaces oficiales aprobados.
+
+El ciclo general es `borrador/pendiente → aprobado o rechazado → publicado`, con autor, revisor, comentarios, fecha y versión. Solo el conocimiento aprobado y publicado puede utilizarse en futuras consultas. Una corrección no elimina la historia y un rechazo no se presenta como conocimiento útil.
+
+**Aprobación y verificación son decisiones distintas.** Aprobar una respuesta, corrección o documento no escribe automáticamente `verificado: true`. Ese valor solo puede escribirse cuando el supervisor/revisor registra expresamente la decisión de verificar; nunca la infiere el agente, el LLM, el antivirus o una transición automática.
+
+| Rol | Permisos funcionales | Restricciones |
+|---|---|---|
+| Cliente | Consultar y ver las fuentes disponibles para su empresa. | No evalúa, no sube archivos de entrenamiento, no administra conocimiento ni aprueba. |
+| Especialista/entrenador (4-5 personas previstas) | Consultar; evaluar con Guardar/Borrar/Corregir; proponer respuestas y correcciones; en fase C, subir archivos de hasta 1 GB. | No aprueba su propio trabajo ni ingesta directamente al corpus oficial. |
+| Supervisor/revisor | Aprobar o rechazar propuestas, comentar, revisar archivos, decidir expresamente la verificación y consultar el panel de actividad de los especialistas. | Toda decisión queda identificada y auditada; no hay aprobaciones anónimas ni automáticas. |
+| Superadmin | Se mantiene; revisa cualitativamente resultados, patrones de error y efectividad del conocimiento para orientar mejoras. | Su rol no elimina la revisión humana ni le permite activar verificaciones implícitas. |
+
+> **Pendiente de confirmar con el gerente:** significado exacto de **Guardar**, **Borrar** y **Corregir**. Antes de implementarlos se debe documentar qué objeto afecta cada botón, qué estado produce, si Borrar es lógico o físico, quién puede deshacer y qué se envía a revisión. No se presumirán esas respuestas en el código.
+
+### 9.2 Fase A — Enlaces oficiales, normalización y marcadores
+
+**Datos en Neon:**
+
+- `enlace_oficial`: `nombre`, `url`, `sinonimos`, estado de revisión, autor/aprobador y vigencia. La URL debe ser HTTPS y pertenecer a un dominio permitido; se valida antes de publicar y se muestra como enlace clicable.
+- `normalizacion_consulta`: término escrito, reemplazo aprobado, tipo (`sinonimo` o `typo`), estado y auditoría. Ejemplos iniciales solicitados: `lwy → ley` y `delarscion → declaración`. Solo se aplican equivalencias aprobadas, no autocorrecciones difusas que puedan cambiar el sentido tributario.
+
+La normalización se aplica antes de interpretar la intención y antes de la recuperación RAG. Cuando la intención completa sea equivalente a «dame el link/enlace/url/hipervínculo de X», se busca X entre nombres y sinónimos aprobados y se devuelve directamente la URL oficial, **sin llamar al LLM**. Si no hay una coincidencia aprobada, no se inventa el enlace: se continúa el flujo normal o se informa la falta de evidencia. Una pregunta que mencione una URL pero pida explicación, plazo o norma no se convertirá en respuesta de enlace.
+
+Los marcadores `[F#]` producidos por el modelo no quedarán sueltos en el texto visible. La opción preferida es convertirlos en notas clicables que abran la cita correspondiente; solo se oculta el marcador cuando esa cita ya está representada en la interfaz. Esto no cambia el validador ni las citas almacenadas.
+
+**Infraestructura nueva:** migraciones y tablas en Neon, más su mantenimiento supervisado. Usa la API, Auth0, Modal y Vercel existentes. **No requiere Redis, worker, almacenamiento de archivos ni servicios adicionales.**
+
+### 9.3 Fase B — Evaluación, aprobación y panel
+
+Neon conserva las evaluaciones, versiones de respuestas/correcciones, decisiones de revisión y comentarios, relacionados con `consulta_ia` y `bitacora`. Las tablas de negocio llevan `empresa_id` y RLS; cualquier publicación global exige una acción supervisada y no puede exponer datos de un cliente a otras empresas.
+
+- El especialista crea propuestas mediante los tres botones, una vez confirmada su semántica, y no puede aprobarlas él mismo.
+- El supervisor aprueba/rechaza, comenta y compara versiones antes de publicar conocimiento.
+- El panel muestra actividad por especialista y período: propuestas, correcciones, pendientes, aprobaciones, rechazos, comentarios y archivos en revisión. También permite al superadmin revisar cualitativamente los resultados.
+- Auth0 autentica y la membresía/RBAC existente autoriza. El cliente solo consulta; entrenador, supervisor y superadmin reciben únicamente las acciones de su rol.
+- Las operaciones son escrituras cortas y transacciones en Neon. No se encola trabajo pesado y **no se usa Redis**. La bitácora sigue siendo append-only aunque la definición final de Borrar contemple borrado lógico.
+
+**Infraestructura nueva:** tablas/migraciones en Neon y vistas del panel en el frontend actual; configuración de roles/claims en el Auth0 ya utilizado. **No requiere Redis, workers ni servicios cloud nuevos.**
+
+### 9.4 Fase C — Archivos de hasta 1 GB en cuarentena
+
+1. El entrenador solicita una carga y la API crea metadatos con estado `cuarentena`, autor, empresa, tamaño y hash pendiente. El archivo se sube directamente a un bucket/prefijo privado de cuarentena mediante URL prefirmada, sin atravesar la memoria de la API.
+2. Se comprueban límite de 1 GB, extensión/MIME, tamaño real y `sha256`. La clave de objeto es aleatoria, no pública y no reutiliza rutas del corpus oficial. Reintentos con el mismo hash no duplican cargas.
+3. Un job en Redis/ARQ lleva el archivo al worker. ClamAV lo escanea con firmas actualizadas y registra versión de firma, fecha y resultado. Un archivo infectado, ilegible o con error queda bloqueado/rechazado y jamás se ingesta.
+4. Si el escaneo es limpio, pasa a `pendiente_revision`. El supervisor revisa contenido y metadatos, comenta y aprueba o rechaza. El antivirus por sí solo no autoriza publicación.
+5. Solo una aprobación explícita habilita un segundo job de ingesta. El worker copia/referencia el objeto en la zona aprobada y ejecuta la ingesta idempotente; nunca existe un camino directo `upload → corpus oficial`.
+6. `verificado: true` se escribe únicamente si el supervisor marcó esa decisión de forma expresa e independiente. En caso contrario, la fuente puede quedar aprobada para revisión posterior pero sin ese indicador.
+7. Los estados mínimos son `cuarentena`, `escaneando`, `pendiente_revision`, `rechazado`, `aprobado_pendiente_ingesta`, `ingestando`, `ingestado` y `error`. Toda transición conserva autor, fecha, comentario, hash y referencia de almacenamiento.
+
+**Infraestructura nueva obligatoria:** almacenamiento externo S3-compatible con cuarentena y zona aprobada separadas; Redis compatible con ARQ/TLS; worker de escaneo e ingesta con memoria/tiempo suficientes para archivos de 1 GB; ClamAV y actualización de firmas; metadatos en Neon y secretos en el gestor correspondiente. La subida no usa la GPU. Sin Redis y worker, la función permanece deshabilitada y no se simula una ingesta síncrona en la API.
+
+### 9.5 Opciones y estimación de costos para la fase C
+
+Escenario de referencia, no una cotización: **100 GB de almacenamiento promedio y 20 archivos de hasta 1 GB al mes**, con pocos revisores. Precios públicos consultados el 12/12/2026; impuestos, soporte y trabajo humano no incluidos.
+
+| Componente | Opción y estimación | Observaciones |
+|---|---|---|
+| Almacenamiento recomendado | **Cloudflare R2:** USD 0.015/GB-mes; 100 GB ≈ **USD 1.50/mes** antes de aplicar la capa gratuita de 10 GB y el costo de operaciones. | Egress a Internet publicado como gratuito. URLs prefirmadas y buckets privados. Cada 20 GB adicionales retenidos suma aproximadamente USD 0.30 al costo de almacenamiento del mes, antes de la capa gratuita. [Tarifas R2](https://developers.cloudflare.com/r2/pricing). |
+| Alternativa de almacenamiento | **Backblaze B2**, para comparar retención y descargas antes de contratar. | La página oficial publica 10 GB gratuitos y egress mensual gratuito hasta 3 veces el promedio almacenado; el precio unitario vigente y las operaciones deben confirmarse en la cotización. [Tarifas B2](https://www.backblaze.com/cloud-storage/pricing). |
+| Redis | **Upstash serverless:** capa gratuita publicada de 500 mil comandos/mes; fuera de ella, pago por uso de USD 0.20 por 100 mil comandos. En el escenario puede empezar en **USD 0**, sujeto a medir polling y comandos ARQ. | Los jobs llevan solo IDs/metadatos, nunca el archivo. Validar TLS, durabilidad, límites y compatibilidad ARQ antes de producción. [Tarifas Redis](https://upstash.com/pricing/redis). |
+| Antivirus | **ClamAV:** USD 0 de licencia (GPLv2). | Requiere actualizar firmas y reservar CPU/memoria del worker. El escaneo limpio no sustituye revisión humana. [Documentación ClamAV](https://docs.clamav.net/). |
+| Worker e ingesta | **Costo variable por medir en piloto**, según minutos de CPU/memoria para escanear, extraer y generar embeddings. | Mantener scale-to-zero y separar escaneo/ingesta. No se incluye un total cerrado sin medir archivos reales; GPU/LLM, embeddings, soporte e impuestos se presupuestan aparte. |
+
+La estimación fija conocida para el escenario es, por tanto, **aproximadamente USD 1.50/mes de almacenamiento R2 más Redis potencialmente gratuito**, más el cómputo variable del worker. Antes de aprobar la fase C se debe medir un lote piloto y definir retención/eliminación de rechazados, porque conservar cada mes archivos nuevos incrementa el almacenamiento acumulado.

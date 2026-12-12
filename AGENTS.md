@@ -65,3 +65,21 @@ backend\scripts\ingestar_neon.bat
 - Tipos y validación con Pydantic. Funciones del motor puras y con tests unitarios.
 - Cada regla del motor: un archivo, un `codigo`, una `version`, una descripción y su test.
 - Nunca subir `.env`, archivos de clientes ni datos reales al repositorio.
+
+## Roles y entrenamiento supervisado
+
+### Roles funcionales
+- **Cliente:** solo consulta; no evalúa respuestas, no aprueba conocimiento y no sube archivos de entrenamiento.
+- **Especialista/entrenador:** equipo previsto de 4-5 personas. Consulta, evalúa respuestas con Guardar/Borrar/Corregir y, cuando se implemente la fase C, sube archivos de hasta 1 GB. No aprueba su propio conocimiento.
+- **Supervisor/revisor:** aprueba o rechaza lo guardado por el entrenador, comenta, revisa archivos y consulta el panel de actividad de los especialistas.
+- **Superadmin:** se mantiene. Analiza cualitativamente los resultados y orienta mejoras; no elude las aprobaciones ni la verificación humana.
+
+### Reglas NO negociables
+1. **La IA no se reentrena.** Mejora mediante conocimiento aprobado: respuestas y correcciones aprobadas, documentos aprobados, sinónimos/typos y enlaces oficiales. Ninguna interacción ajusta pesos del modelo ni se incorpora automáticamente al contexto.
+2. **Cuarentena obligatoria.** Todo archivo del entrenador va a almacenamiento externo separado, se escanea con antivirus y lo revisa el supervisor. Nunca entra directo al corpus oficial; solo se ingesta tras aprobación y mediante worker.
+3. **Verificación humana explícita.** Aprobar no equivale por sí solo a verificar. `verificado: true` solo se escribe cuando el supervisor registra expresamente esa decisión; nunca lo deriva el agente, el antivirus, el LLM o un cambio automático de estado.
+4. **Trazabilidad y permisos.** Guardar, corregir, comentar, aprobar, rechazar, subir e ingestar deja auditoría con autor, fecha, versión y hash cuando aplique. El entrenador no aprueba su propio trabajo y el cliente permanece en solo lectura.
+5. **Fases e infraestructura.** A (enlaces y normalización) y B (evaluación y panel) usan Neon/Auth0 y no requieren Redis. C (archivos en cuarentena e ingesta) sí requiere Redis, worker, antivirus y almacenamiento externo; sin ellos, la carga debe permanecer deshabilitada.
+6. **Pendiente del gerente:** el significado exacto de **Guardar, Borrar y Corregir** NO está confirmado. No implementar ni inferir sus transiciones, alcance o efectos destructivos hasta contar con esa definición escrita.
+
+Diseño y entrega por fases: `docs/DISENO.md` §9 y `docs/TAREAS.md`, sección «Roles y entrenamiento supervisado».
