@@ -69,6 +69,40 @@ def test_calentar_no_falla_si_modal_no_responde(monkeypatch) -> None:
     asyncio.run(proveedor._calentar())
 
 
+def test_chat_error_inmediato_reintenta_una_vez_tras_dos_segundos(monkeypatch) -> None:
+    class Chat:
+        llamadas = 0
+
+        def remote(self, **_kwargs):
+            self.llamadas += 1
+            if self.llamadas == 1:
+                raise RuntimeError("contenedor reiniciándose")
+            return {"content": '{"respuesta": "ok"}'}
+
+    class Cliente:
+        def __init__(self) -> None:
+            self.chat = Chat()
+
+    cliente = Cliente()
+    fake_modal = types.SimpleNamespace(
+        Cls=types.SimpleNamespace(from_name=lambda *_args: lambda: cliente)
+    )
+    monkeypatch.setitem(sys.modules, "modal", fake_modal)
+    esperas: list[float] = []
+
+    async def dormir(segundos: float) -> None:
+        esperas.append(segundos)
+
+    monkeypatch.setattr("app.rag.providers.modal.asyncio.sleep", dormir)
+    proveedor = ModalLLMProvider("tax-con-fe", "Llm", "modelo")
+
+    resultado = asyncio.run(proveedor.generate("sistema", "pregunta", {}))
+
+    assert resultado == {"respuesta": "ok"}
+    assert cliente.chat.llamadas == 2
+    assert esperas == [2.0]
+
+
 def test_endpoint_calentar_llama_al_proveedor() -> None:
     class Llm:
         llamadas = 0

@@ -48,9 +48,9 @@ Crear/actualizar en Modal (Dashboard → Secrets → `chullpi-env`) con **estos 
 | `LLM_THINK` | `false` |
 | `LLM_NUM_CTX` | `4096` |
 | `RAG_INCLUIR_PRUEBA` | `true` |
-| `WEB_RETRIEVAL_ENABLED` | `false` (o `true` si configuras búsqueda) |
-| `WEB_SEARCH_PROVIDER` | vacío / `auto` / `brave` / `bing` / `gobpe` |
-| `WEB_SEARCH_API_KEY` | solo si el proveedor lo requiere |
+| `WEB_RETRIEVAL_ENABLED` | `true` (consulta web oficial en todas las preguntas) |
+| `WEB_SEARCH_PROVIDER` | `auto` (gob.pe primero; Bing solo como último respaldo) |
+| `WEB_SEARCH_API_KEY` | vacío; solo se usa Brave como respaldo si configuras una key |
 | `WEB_MAX_PAGES` | `3` |
 | `SITIOS_PERMITIDOS_PATH` | `/root/corpus/sitios_permitidos.yaml` |
 | `STORAGE_BACKEND` | `local` |

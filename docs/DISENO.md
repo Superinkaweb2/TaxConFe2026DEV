@@ -289,6 +289,7 @@ CREATE TABLE consulta_ia (            -- auditoría del chat
 6. Se entregan al modelo máximo 6-8 fragmentos (por el contexto limitado de un modelo de 3B), cada uno con ID `[F1]…[F8]`, nivel, número y referencia.
 7. **Detección de conflicto:** si hay fragmentos del mismo tema con conclusiones distintas, o niveles distintos que se contradicen, se marca `conflicto = true` y se pasan ambos al modelo.
 8. **Umbral de evidencia:** si el mejor score combinado está bajo un umbral configurable, o no hay fragmentos citables, **ni siquiera se llama al LLM**: se responde con la abstención estándar.
+9. **Web oficial en toda consulta:** corpus y recuperación web se ejecutan en paralelo; la web tiene 25 s máximo y sus fallos dejan continuar al corpus. Solo se aceptan los dominios de `corpus/sitios_permitidos.yaml`, con URL directas y gob.pe antes que buscadores de respaldo. Las citas web conservan URL, `origen=web` y «Fuente web · no verificada». En preguntas temporales tienen prioridad, se informa la fecha actual y se excluyen del contexto los cronogramas antiguos del corpus, sin reingestar ni relajar el validador.
 
 ### 3.3 Prompt del sistema (fragmento)
 

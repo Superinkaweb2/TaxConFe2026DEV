@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import replace
 from datetime import date
 from uuid import UUID
 
@@ -27,6 +28,32 @@ from app.rag.web import (
     _url_permitida,
     recuperar_web,
 )
+
+
+def _fragmento_prueba(**cambios) -> Fragmento:
+    datos = dict(
+        id=1,
+        fragmento_id="F1",
+        fuente_id=UUID("00000000-0000-4000-8000-000000000001"),
+        nivel=2,
+        tipo="informe_sunat",
+        titulo="Fuente de prueba",
+        numero=None,
+        sigla=None,
+        referencia=None,
+        texto="Texto oficial de prueba con evidencia suficiente para citar.",
+        url_oficial="https://www.sunat.gob.pe/",
+        es_prueba=False,
+        tema=None,
+        postura=None,
+        vigente_desde=None,
+        vigente_hasta=None,
+        score=1.0,
+        similitud=None,
+        coincidencia_lexica=True,
+    )
+    datos.update(cambios)
+    return Fragmento(**datos)
 
 
 def test_dominios_y_urls_restringidos() -> None:
@@ -216,23 +243,25 @@ async def test_recuperar_web_real_mock_cita_y_schedule(
 
 
 @pytest.mark.asyncio
-async def test_responder_usa_web_solo_si_local_no_tiene_evidencia(
+async def test_responder_combina_corpus_y_web_aunque_local_tenga_evidencia(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.rag.service import ProveedoresRAG, responder
-    from app.rag.providers.fake import FakeEmbeddingProvider, FakeLLMProvider
+    import asyncio
 
-    fragmento = Fragmento(
+    from app.rag.providers.fake import FakeEmbeddingProvider, FakeLLMProvider
+    from app.rag.service import ProveedoresRAG, responder
+
+    local = Fragmento(
         id=1,
         fragmento_id="F1",
         fuente_id=UUID("00000000-0000-4000-8000-000000000001"),
         nivel=2,
         tipo="informe_sunat",
-        titulo="SUNAT",
+        titulo="Corpus - RUC",
         numero=None,
         sigla=None,
-        referencia="Nov-2026",
-        texto="Nov-2026 4 y 5 22 Dic " + ("evidencia " * 20),
+        referencia="Registro",
+        texto="El RUC identifica al contribuyente ante la administración tributaria.",
         url_oficial="https://www.sunat.gob.pe/",
         es_prueba=False,
         tema=None,
@@ -243,63 +272,67 @@ async def test_responder_usa_web_solo_si_local_no_tiene_evidencia(
         similitud=None,
         coincidencia_lexica=True,
     )
+    web = replace(
+        local,
+        id=2,
+        fuente_id=UUID("00000000-0000-4000-8000-000000000002"),
+        titulo="gob.pe - Inscripción en el RUC",
+        texto="La inscripción en el RUC se realiza por Sunat Virtual o App Personas.",
+        url_oficial="https://www.gob.pe/284-inscripcion-en-el-ruc",
+        origen="web",
+    )
+    local_iniciado = asyncio.Event()
+    web_iniciado = asyncio.Event()
 
-    async def local_sin_evidencia(*_args, **_kwargs):
-        return Recuperacion([], motivo_abstencion="SIN_FRAGMENTOS")
+    async def local_con_evidencia(*_args, **_kwargs):
+        local_iniciado.set()
+        await asyncio.wait_for(web_iniciado.wait(), timeout=1)
+        return Recuperacion([local])
+
+    llamadas_web = 0
 
     async def web_con_evidencia(*_args, **_kwargs):
-        return Recuperacion([fragmento], motivo_abstencion=None)
+        nonlocal llamadas_web
+        llamadas_web += 1
+        web_iniciado.set()
+        await asyncio.wait_for(local_iniciado.wait(), timeout=1)
+        return Recuperacion([web])
 
-    async def no_debe_llamar_web(*_args, **_kwargs):
-        raise AssertionError("No debe llamar web si local tiene evidencia")
-
-    monkeypatch.setattr("app.rag.service.recuperar", local_sin_evidencia)
+    monkeypatch.setattr("app.rag.service.recuperar", local_con_evidencia)
     monkeypatch.setattr("app.rag.service.recuperar_web", web_con_evidencia)
     monkeypatch.setattr(settings, "web_retrieval_enabled", True)
 
     llm = FakeLLMProvider(
         [
             {
-                "respuesta": "Respuesta sostenida [F1].",
-                "citas": [{"fragmento_id": "F1", "cita_textual": fragmento.texto[:100]}],
+                "respuesta": "Respuesta con ambas fuentes [F1][F2].",
+                "citas": [
+                    {"fragmento_id": "F1", "cita_textual": local.texto},
+                    {"fragmento_id": "F2", "cita_textual": web.texto},
+                ],
                 "conflicto": False,
                 "sin_evidencia": False,
             }
         ]
     )
     resultado = await responder(
-        "RUC termina en 4",
+        "RUC e inscripción",
         date(2026, 12, 10),
         ProveedoresRAG(llm, FakeEmbeddingProvider()),
+        engine=object(),  # type: ignore[arg-type]
     )
+    assert llamadas_web == 1
+    assert llm.call_count == 1
     assert resultado["modo"] == "redactado"
-    assert resultado["citas"][0]["url_oficial"].startswith("https://www.sunat.gob.pe")
-
-    async def local_con_evidencia(*_args, **_kwargs):
-        return Recuperacion([fragmento], motivo_abstencion=None)
-
-    monkeypatch.setattr("app.rag.service.recuperar", local_con_evidencia)
-    monkeypatch.setattr("app.rag.service.recuperar_web", no_debe_llamar_web)
-    llm_local = FakeLLMProvider(
-        [
-            {
-                "respuesta": "Respuesta local [F1].",
-                "citas": [{"fragmento_id": "F1", "cita_textual": fragmento.texto[:100]}],
-                "conflicto": False,
-                "sin_evidencia": False,
-            }
-        ]
-    )
-    resultado_local = await responder(
-        "RUC termina en 4",
-        date(2026, 12, 10),
-        ProveedoresRAG(llm_local, FakeEmbeddingProvider()),
-    )
-    assert resultado_local["modo"] == "redactado"
+    assert [cita["origen"] for cita in resultado["citas"]] == ["corpus", "web"]
+    cita_web = resultado["citas"][1]
+    assert cita_web["url_oficial"] == web.url_oficial
+    assert cita_web["etiqueta_fuente"] == "Fuente web · no verificada"
+    assert "verificado" not in cita_web
 
 
 @pytest.mark.asyncio
-async def test_responder_reintenta_web_si_el_llm_se_abstiene(
+async def test_responder_usa_web_desde_la_primera_generacion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.rag.providers.fake import FakeEmbeddingProvider, FakeLLMProvider
@@ -369,12 +402,6 @@ async def test_responder_reintenta_web_si_el_llm_se_abstiene(
     llm = FakeLLMProvider(
         [
             {
-                "respuesta": "La evidencia local no alcanza.",
-                "citas": [],
-                "conflicto": False,
-                "sin_evidencia": True,
-            },
-            {
                 "respuesta": "Según el cronograma, vence el 22 Dic [F1].",
                 "citas": [{"fragmento_id": "F1", "cita_textual": web.texto}],
                 "conflicto": False,
@@ -383,7 +410,7 @@ async def test_responder_reintenta_web_si_el_llm_se_abstiene(
         ]
     )
     resultado = await responder(
-        "¿Qué día declara una persona natural según su RUC?",
+        "¿Qué día vence la declaración de una persona natural según su RUC?",
         date(2026, 12, 10),
         ProveedoresRAG(llm, FakeEmbeddingProvider()),
         engine=object(),  # type: ignore[arg-type]
@@ -603,18 +630,18 @@ async def test_resultados_gobpe_parsean_json_oficial(
 
 
 @pytest.mark.asyncio
-async def test_busqueda_auto_combina_bing_y_gobpe_sin_api_key(
+async def test_busqueda_auto_usa_gobpe_antes_de_bing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(settings, "web_search_provider", "auto")
     monkeypatch.setattr(settings, "web_search_api_key", "")
 
     async def bing(_pregunta: str, _maximo: int):
-        return [("https://www.sunat.gob.pe/a", "SUNAT A")]
+        raise AssertionError("Bing no debe llamarse si gob.pe ya encontró fuentes")
 
     async def gobpe(_pregunta: str, _maximo: int):
         return [
-            ("https://www.sunat.gob.pe/a", "SUNAT A repetida"),
+            ("https://www.sunat.gob.pe/a", "SUNAT A"),
             ("https://www.gob.pe/b", "gob.pe B"),
             ("https://example.com/fuera", "Fuera"),
         ]
@@ -627,4 +654,176 @@ async def test_busqueda_auto_combina_bing_y_gobpe_sin_api_key(
         ("https://www.sunat.gob.pe/a", "SUNAT A"),
         ("https://www.gob.pe/b", "gob.pe B"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_busqueda_auto_deja_bing_como_ultimo_respaldo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "web_search_provider", "bing")
+    monkeypatch.setattr(settings, "web_search_api_key", "")
+    llamadas: list[str] = []
+
+    async def gobpe(_pregunta: str, _maximo: int):
+        llamadas.append("gobpe")
+        return []
+
+    async def bing(_pregunta: str, _maximo: int):
+        llamadas.append("bing")
+        return [("https://www.sunat.gob.pe/a", "SUNAT A")]
+
+    monkeypatch.setattr("app.rag.web._resultados_gobpe", gobpe)
+    monkeypatch.setattr("app.rag.web._resultados_bing", bing)
+
+    assert await _resultados_busqueda("RUC", 5) == [
+        ("https://www.sunat.gob.pe/a", "SUNAT A")
+    ]
+    assert llamadas == ["gobpe", "bing"]
+
+
+def test_temporal_filtra_cronogramas_antiguos_y_prioriza_web() -> None:
+    from app.rag.prompts import construir_prompt
+    from app.rag.service import _combinar_recuperaciones
+
+    viejo = _fragmento_prueba(
+        titulo="Cronograma Renta Anual 2024",
+        texto="Cronograma Renta Anual 2024: fechas de vencimiento de mayo de 2025.",
+    )
+    norma = _fragmento_prueba(
+        id=2,
+        fuente_id=UUID("00000000-0000-4000-8000-000000000003"),
+        titulo="Norma general sobre declaración anual",
+        texto="La declaración jurada anual se presenta dentro del plazo fijado por SUNAT.",
+    )
+    web = _fragmento_prueba(
+        id=3,
+        fuente_id=UUID("00000000-0000-4000-8000-000000000002"),
+        titulo="SUNAT - Período vigente",
+        texto="La fuente web vigente contiene el período consultado y sus fechas oficiales.",
+        url_oficial="https://www.sunat.gob.pe/orientacion/vigente.html",
+        origen="web",
+    )
+
+    recuperacion, temporal = _combinar_recuperaciones(
+        Recuperacion([viejo, norma]),
+        Recuperacion([web]),
+        "¿Cuál es el plazo para presentar la declaración jurada anual de renta?",
+        date(2026, 12, 12),
+    )
+
+    assert temporal is True
+    assert recuperacion.fragmentos == [
+        replace(web, fragmento_id="F1"),
+        replace(norma, fragmento_id="F2"),
+    ]
+    _system, usuario = construir_prompt(
+        "¿Cuál es el plazo?",
+        recuperacion.fragmentos,
+        False,
+        fecha_referencia=date(2026, 12, 12),
+        temporal=temporal,
+    )
+    assert "FECHA_DE_HOY: 2026-12-12" in usuario
+    assert "Da prioridad a los fragmentos con origen=web" in usuario
+    assert "No uses fechas de tablas de años anteriores" in usuario
+    assert "Si la fuente web no trae el período vigente, dilo claramente." in usuario
+    assert "Fuente web · no verificada" in usuario
+    assert web.url_oficial in usuario
+    assert "Cronograma Renta Anual 2024" not in usuario
+
+
+@pytest.mark.asyncio
+async def test_web_lenta_se_cancela_y_responde_con_corpus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    from app.rag.providers.fake import FakeEmbeddingProvider, FakeLLMProvider
+    from app.rag.service import ProveedoresRAG, responder
+
+    local = _fragmento_prueba()
+
+    async def local_con_evidencia(*_args, **_kwargs):
+        return Recuperacion([local])
+
+    async def web_lenta(*_args, **_kwargs):
+        await asyncio.sleep(5)
+        raise AssertionError("La web debió cancelarse por el límite de tiempo")
+
+    monkeypatch.setattr("app.rag.service.recuperar", local_con_evidencia)
+    monkeypatch.setattr("app.rag.service.recuperar_web", web_lenta)
+    monkeypatch.setattr("app.rag.service.TIEMPO_MAXIMO_WEB_SEGUNDOS", 0.01)
+    monkeypatch.setattr(settings, "web_retrieval_enabled", True)
+    llm = FakeLLMProvider(
+        [
+            {
+                "respuesta": "Respuesta local [F1].",
+                "citas": [{"fragmento_id": "F1", "cita_textual": local.texto}],
+                "conflicto": False,
+                "sin_evidencia": False,
+            }
+        ]
+    )
+
+    resultado = await responder(
+        "consulta general",
+        date(2026, 12, 12),
+        ProveedoresRAG(llm, FakeEmbeddingProvider()),
+        engine=object(),  # type: ignore[arg-type]
+    )
+
+    assert resultado["modo"] == "redactado"
+    assert resultado["citas"][0]["origen"] == "corpus"
+
+
+def test_fuentes_directas_cubren_tramites_cronograma_y_mef() -> None:
+    fecha = date(2026, 12, 12)
+    clave = _fuentes_directas("¿Cómo obtener la clave SOL?", fecha)
+    ruc = _fuentes_directas("¿Qué es el RUC y cómo se inscribe?", fecha)
+    renta = _fuentes_directas("Plazo de la declaración jurada anual de renta", fecha)
+    mef = _fuentes_directas("Comunicados MEF de diciembre", fecha)
+    comunicado = _fuentes_directas(
+        "¿Qué establece el Comunicado N° 0025-2026-EF/50.01 del MEF?", fecha
+    )
+
+    assert clave[0][0] == "https://www.gob.pe/393-obtener-clave-sol"
+    assert ruc[0][0] == "https://www.gob.pe/284-inscripcion-en-el-ruc"
+    assert any("cObligacionMensual2026" in url for url, _ in _fuentes_directas(
+        "Cronograma de vencimientos de este mes para RUC 0", fecha
+    ))
+    assert any("renta-anual-2026" in url for url, _ in renta)
+    assert any("renta-anual-2025" in url for url, _ in renta)
+    assert mef[0][0] == "https://www.mef.gob.pe/es/comunicados-e-instructivos"
+    assert comunicado[0][0] == (
+        "https://www.mef.gob.pe/contenidos/presu_publ/comunicados/"
+        "Comunicado_0025_2026EF5001.pdf"
+    )
+
+
+@pytest.mark.asyncio
+async def test_url_directa_conocida_se_descarga_antes_generica(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "web_retrieval_enabled", True)
+    pregunta = "cronograma de vencimientos de este mes para RUC 0"
+    directa = (
+        "https://www.sunat.gob.pe/orientacion/cronogramas/"
+        "2026/cObligacionMensual2026.html"
+    )
+    generica = "https://www.gob.pe/565-consultar-ruc"
+    descargas: list[str] = []
+
+    async def candidatas(_pregunta, _fecha, _maximo):
+        return [(generica, "Consultar RUC"), (directa, "Cronograma SUNAT 2026")]
+
+    async def descargar(url, _titulo):
+        descargas.append(url)
+        return "Cronograma 2026 con vencimientos según RUC", [], url
+
+    monkeypatch.setattr("app.rag.web._urls_candidatas", candidatas)
+    monkeypatch.setattr("app.rag.web._descargar_completo", descargar)
+
+    await recuperar_web(pregunta, date(2026, 12, 12), maximo_paginas=1)
+
+    assert descargas == [directa]
 

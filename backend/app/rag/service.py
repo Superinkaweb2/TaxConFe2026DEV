@@ -1,6 +1,8 @@
-"""Servicio RAG: recupera, genera, valida, reintenta o responde en modo extractivo."""
+"""Servicio RAG: recupera corpus y web, genera, valida o responde extractivo."""
 
-from dataclasses import dataclass
+import asyncio
+import re
+from dataclasses import dataclass, replace
 from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -15,9 +17,15 @@ from app.rag.providers.base import (
     ProveedorRespuestaInvalidaError,
     ProveedorTimeoutError,
 )
-from app.rag.retrieve import Fragmento, NIVEL_ETIQUETAS, Recuperacion, recuperar
-from app.rag.validate import validar_respuesta
-from app.rag.web import recuperar_web
+from app.rag.retrieve import (
+    Fragmento,
+    NIVEL_ETIQUETAS,
+    Recuperacion,
+    _hay_conflicto,
+    recuperar,
+)
+from app.rag.validate import normalizar, validar_respuesta
+from app.rag.web import es_pregunta_temporal, recuperar_web
 
 TEXTO_EXTRACTIVO = (
     "No pude redactar una respuesta verificada; estos son los fragmentos más "
@@ -25,6 +33,10 @@ TEXTO_EXTRACTIVO = (
 )
 MAX_CITAS_EXTRACTIVAS = 3
 MAX_CARACTERES_CITA_EXTRACTIVA = 600
+TIEMPO_MAXIMO_WEB_SEGUNDOS = 25.0
+# Incluye reintentos de generación/validación. Junto con los 25 s de web en
+# paralelo, el peor camino controlado queda en 115 s, por debajo de 150 s.
+TIEMPO_MAXIMO_GENERACION_SEGUNDOS = 90.0
 
 
 @dataclass(frozen=True)
@@ -53,6 +65,10 @@ def _abstencion(motivo: str) -> dict:
     }
 
 
+def _etiqueta_fuente(fragmento: Fragmento) -> str | None:
+    return "Fuente web · no verificada" if fragmento.origen == "web" else None
+
+
 def _fragmento_resumen(fragmento: Fragmento) -> dict:
     return {
         "fragmento_id": fragmento.fragmento_id,
@@ -64,6 +80,8 @@ def _fragmento_resumen(fragmento: Fragmento) -> dict:
         "referencia": fragmento.referencia,
         "score": fragmento.score,
         "origen": fragmento.origen,
+        "url_oficial": fragmento.url_oficial,
+        "etiqueta_fuente": _etiqueta_fuente(fragmento),
     }
 
 
@@ -83,6 +101,7 @@ def _cita_desde_bd(fragmento: Fragmento, texto: str) -> dict:
         "es_prueba": fragmento.es_prueba,
         "cita_textual": texto,
         "origen": fragmento.origen,
+        "etiqueta_fuente": _etiqueta_fuente(fragmento),
     }
 
 
@@ -97,7 +116,7 @@ def _citas_desde_bd(salida: dict, fragmentos: list[Fragmento]) -> list[dict]:
 def _extractivo(
     fragmentos: list[Fragmento], motivo: str, conflicto: bool
 ) -> dict:
-    """Arma la respuesta con texto literal de la BD; nunca usa texto del modelo."""
+    """Arma la respuesta con texto literal de las fuentes, no del modelo."""
     mejores = sorted(fragmentos, key=lambda item: (-item.score, item.id))[
         :MAX_CITAS_EXTRACTIVAS
     ]
@@ -135,17 +154,98 @@ async def _generar_con_reintento_timeout(
 async def _recuperar_web_si_habilitada(
     pregunta: str, fecha: date
 ) -> Recuperacion | None:
-    """Intenta la web sin convertir una fuente caída en un error de la API."""
+    """Limita toda la vía web a 25 s y degrada al corpus sin propagar errores."""
     if not settings.web_retrieval_enabled:
         return None
     try:
-        return await recuperar_web(
-            pregunta,
-            fecha,
-            maximo_paginas=settings.web_max_pages,
+        return await asyncio.wait_for(
+            recuperar_web(
+                pregunta,
+                fecha,
+                maximo_paginas=settings.web_max_pages,
+            ),
+            timeout=TIEMPO_MAXIMO_WEB_SEGUNDOS,
         )
     except Exception:
         return None
+
+
+def _contiene_tabla_de_anios_anteriores(
+    fragmento: Fragmento, fecha: date
+) -> bool:
+    """Detecta cronogramas/tablas de vencimiento ya superados en el corpus."""
+    if fragmento.origen == "web":
+        return False
+    texto = normalizar(
+        " ".join(
+            parte or ""
+            for parte in (fragmento.titulo, fragmento.referencia, fragmento.texto)
+        )
+    )
+    anios = [int(valor) for valor in re.findall(r"\b20\d{2}\b", texto)]
+    if not anios:
+        return False
+
+    renta_anual = re.search(r"cronograma(?:\s+de)?\s+renta\s+anual\s+(20\d{2})", texto)
+    if renta_anual and int(renta_anual.group(1)) < fecha.year:
+        return True
+
+    es_tabla_fechas = any(
+        marcador in texto
+        for marcador in (
+            "cronograma",
+            "calendario de vencimiento",
+            "fecha de vencimiento",
+            "fechas de vencimiento",
+        )
+    )
+    return es_tabla_fechas and max(anios) < fecha.year
+
+
+def _combinar_recuperaciones(
+    corpus: Recuperacion,
+    web: Recuperacion | None,
+    pregunta: str,
+    fecha: date,
+) -> tuple[Recuperacion, bool]:
+    """Combina hasta ocho fragmentos y reasigna F1..F8 sin colisiones."""
+    temporal = es_pregunta_temporal(pregunta)
+    locales = corpus.fragmentos
+    if temporal:
+        locales = [
+            fragmento
+            for fragmento in locales
+            if not _contiene_tabla_de_anios_anteriores(fragmento, fecha)
+        ]
+    remotos = list(web.fragmentos) if web is not None else []
+
+    if temporal:
+        # La web vigente tiene prioridad, pero se reservan dos espacios para
+        # normas del corpus cuando ambas fuentes tienen mucha evidencia.
+        ordenados = remotos[:6] + locales[:2] + remotos[6:] + locales[2:]
+    else:
+        # Intercalado: con evidencia suficiente, cuatro corpus + cuatro web.
+        ordenados = []
+        for indice in range(max(len(locales), len(remotos))):
+            if indice < len(locales):
+                ordenados.append(locales[indice])
+            if indice < len(remotos):
+                ordenados.append(remotos[indice])
+
+    seleccionados = [
+        replace(fragmento, fragmento_id=f"F{indice}")
+        for indice, fragmento in enumerate(ordenados[:8], 1)
+    ]
+    if not seleccionados:
+        motivo = corpus.motivo_abstencion
+        if motivo is None and web is not None:
+            motivo = web.motivo_abstencion
+        return Recuperacion([], motivo_abstencion=motivo or "SIN_FRAGMENTOS"), temporal
+
+    conflicto = _hay_conflicto(
+        [fragmento for fragmento in seleccionados if fragmento.origen != "web"]
+    ) or bool(web and web.conflicto)
+    return Recuperacion(seleccionados, conflicto=conflicto), temporal
 
 
 async def _responder_con_fragmentos(
@@ -153,11 +253,20 @@ async def _responder_con_fragmentos(
     fragmentos: list[Fragmento],
     conflicto: bool,
     llm: LLMProvider,
+    fecha: date,
+    temporal: bool,
 ) -> dict:
     """Genera y valida con los fragmentos dados; devuelve abstención o extractivo."""
     motivo_error = None
     for _intento_validacion in range(2):
-        system, user = construir_prompt(pregunta, fragmentos, conflicto, motivo_error)
+        system, user = construir_prompt(
+            pregunta,
+            fragmentos,
+            conflicto,
+            motivo_error,
+            fecha_referencia=fecha,
+            temporal=temporal,
+        )
         try:
             salida = await _generar_con_reintento_timeout(llm, system, user)
         except ProveedorTimeoutError:
@@ -206,7 +315,7 @@ async def responder(
     engine: AsyncEngine | None = None,
     min_similarity: float | None = None,
 ) -> dict:
-    """Responde con citas de la BD o se abstiene con un motivo controlado."""
+    """Consulta corpus y web en paralelo para toda pregunta y valida las citas."""
     fecha = fecha_referencia or date.today()
     proveedores = proveedores or ProveedoresRAG(
         crear_llm_provider(), crear_embedding_provider()
@@ -214,46 +323,40 @@ async def responder(
     motor_propio = engine is None
     engine = engine or create_async_engine(settings.database_url_rag)
     try:
-        recuperacion = await recuperar(
-            engine,
-            pregunta,
-            fecha,
-            proveedores.embeddings,
-            min_similarity,
+        recuperacion_corpus, recuperacion_web = await asyncio.gather(
+            recuperar(
+                engine,
+                pregunta,
+                fecha,
+                proveedores.embeddings,
+                min_similarity,
+            ),
+            _recuperar_web_si_habilitada(pregunta, fecha),
         )
     finally:
         if motor_propio:
             await engine.dispose()
+
+    recuperacion, temporal = _combinar_recuperaciones(
+        recuperacion_corpus, recuperacion_web, pregunta, fecha
+    )
     if recuperacion.motivo_abstencion:
-        motivo_original = recuperacion.motivo_abstencion
-        recuperacion_web = await _recuperar_web_si_habilitada(pregunta, fecha)
-        if recuperacion_web is not None and recuperacion_web.fragmentos:
-            recuperacion = recuperacion_web
-        if recuperacion.motivo_abstencion:
-            return _abstencion(recuperacion.motivo_abstencion or motivo_original)
+        return _abstencion(recuperacion.motivo_abstencion)
 
     fragmentos = recuperacion.fragmentos
-    resultado = await _responder_con_fragmentos(
-        pregunta,
-        fragmentos,
-        recuperacion.conflicto,
-        proveedores.llm,
-    )
-
-    # El LLM puede abstenerse aunque la BD devolvió fragmentos: la web es el
-    # último intento antes de renunciar. No se repite si ya se usó la web.
-    if (
-        resultado.get("motivo_abstencion") == "EVIDENCIA_BAJA"
-        and not any(fragmento.origen == "web" for fragmento in fragmentos)
-    ):
-        recuperacion_web = await _recuperar_web_si_habilitada(pregunta, fecha)
-        if recuperacion_web is not None and recuperacion_web.fragmentos:
-            resultado_web = await _responder_con_fragmentos(
+    try:
+        return await asyncio.wait_for(
+            _responder_con_fragmentos(
                 pregunta,
-                recuperacion_web.fragmentos,
-                recuperacion_web.conflicto,
+                fragmentos,
+                recuperacion.conflicto,
                 proveedores.llm,
-            )
-            if not resultado_web.get("abstencion"):
-                return resultado_web
-    return resultado
+                fecha,
+                temporal,
+            ),
+            timeout=TIEMPO_MAXIMO_GENERACION_SEGUNDOS,
+        )
+    except asyncio.TimeoutError:
+        return _extractivo(
+            fragmentos, "MODELO_TIMEOUT", recuperacion.conflicto
+        )

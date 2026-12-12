@@ -70,9 +70,9 @@ class Settings(BaseSettings):
     auth0_domain: str = ""
     auth0_client_id: str = ""
 
-    # Retrieval web opcional para RAG; no escribe en BD ni marca verificación.
-    web_retrieval_enabled: bool = False
-    web_search_provider: str = ""       # vacío | auto | brave | bing | gobpe
+    # Web oficial en paralelo al corpus; no escribe en BD ni marca verificación.
+    web_retrieval_enabled: bool = True
+    web_search_provider: str = "auto"   # auto | brave | bing | gobpe | off
     web_search_api_key: str = ""
     web_max_pages: int = 3
     # Ruta al YAML de dominios permitidos (útil dentro de contenedores).

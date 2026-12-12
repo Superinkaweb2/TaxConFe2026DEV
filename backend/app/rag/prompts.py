@@ -1,6 +1,7 @@
 """Prompt breve y esquema JSON estricto para un modelo local de 3B."""
 
 import json
+from datetime import date
 
 from app.rag.retrieve import Fragmento, NIVEL_ETIQUETAS
 
@@ -14,6 +15,7 @@ REGLAS:
 5. Si hay conflicto, muestra las dos posturas con su nivel y no concluyas.
 6. Nunca inventes números, artículos, fechas ni resoluciones.
 7. Los documentos con es_prueba=true son ficticios: dilo en la respuesta.
+8. Los fragmentos con origen=web llevan la etiqueta «Fuente web · no verificada»: conserva esa distinción y no los presentes como verificados.
 
 EJEMPLO FICTICIO (no lo copies):
 FRAGMENTO F1: "La ficha verde acredita el registro del cartel."
@@ -65,6 +67,13 @@ def contexto_json(fragmentos: list[Fragmento]) -> str:
                 "tema": fragmento.tema,
                 "postura": fragmento.postura,
                 "es_prueba": fragmento.es_prueba,
+                "origen": fragmento.origen,
+                "url_oficial": fragmento.url_oficial,
+                "etiqueta_fuente": (
+                    "Fuente web · no verificada"
+                    if fragmento.origen == "web"
+                    else None
+                ),
                 "texto": fragmento.texto,
             }
         )
@@ -76,12 +85,23 @@ def construir_prompt(
     fragmentos: list[Fragmento],
     conflicto: bool,
     motivo_error: str | None = None,
+    fecha_referencia: date | None = None,
+    temporal: bool = False,
 ) -> tuple[str, str]:
+    fecha = fecha_referencia or date.today()
     usuario = (
         f"PREGUNTA:\n{pregunta}\n\n"
+        f"FECHA_DE_HOY: {fecha.isoformat()}\n\n"
         f"CONFLICTO_DETECTADO_POR_CODIGO: {str(conflicto).lower()}\n\n"
-        f"FRAGMENTOS (JSON):\n{contexto_json(fragmentos)}"
     )
+    if temporal:
+        usuario += (
+            "INSTRUCCIONES_PARA_CONSULTA_TEMPORAL:\n"
+            "Da prioridad a los fragmentos con origen=web sobre los del corpus.\n"
+            "No uses fechas de tablas de años anteriores. Si la fuente web no "
+            "trae el período vigente, dilo claramente.\n\n"
+        )
+    usuario += f"FRAGMENTOS (JSON):\n{contexto_json(fragmentos)}"
     if motivo_error:
         usuario += (
             "\n\nTu respuesta anterior fue RECHAZADA por el validador. "

@@ -209,6 +209,35 @@ def _pregunta_cronograma(pregunta: str) -> bool:
     return tema_vencimiento and tema_ruc
 
 
+def es_pregunta_temporal(pregunta: str) -> bool:
+    """Detecta fechas, plazos o cronogramas que exigen el período vigente."""
+    texto = normalizar(pregunta)
+    return any(
+        termino in texto
+        for termino in (
+            "cronograma",
+            "calendario",
+            "vencimiento",
+            "vence",
+            "vencimientos",
+            "plazo",
+            "plazos",
+            "fecha",
+            "fechas",
+            "declarar",
+            "declaracion",
+            "presentar",
+            "renta anual",
+            "este mes",
+            "este ano",
+            "mes actual",
+            "ano actual",
+            "periodo",
+            "periodo tributario",
+        )
+    )
+
+
 def _anio_pregunta(pregunta: str, fecha_referencia: date) -> int:
     coincidencia = re.search(r"\b(20\d{2})\b", pregunta)
     return int(coincidencia.group(1)) if coincidencia else fecha_referencia.year
@@ -259,9 +288,11 @@ def _resultados_registrados(pregunta: str, maximo: int) -> list[tuple[str, str]]
 
 
 def _fuentes_directas(pregunta: str, fecha_referencia: date) -> list[tuple[str, str]]:
+    """URLs oficiales conocidas para trámites frecuentes y fechas vigentes."""
     fuentes: list[tuple[str, str]] = []
+    pregunta_normalizada = normalizar(pregunta)
+    anio = _anio_pregunta(pregunta, fecha_referencia)
     if _pregunta_cronograma(pregunta):
-        anio = _anio_pregunta(pregunta, fecha_referencia)
         url = (
             "https://www.sunat.gob.pe/orientacion/cronogramas/"
             f"{anio}/cObligacionMensual{anio}.html"
@@ -269,7 +300,84 @@ def _fuentes_directas(pregunta: str, fecha_referencia: date) -> list[tuple[str, 
         titulo = f"SUNAT - Cronograma de Obligaciones Mensuales ejercicio {anio}"
         fuentes.append((url, titulo))
 
-    pregunta_normalizada = normalizar(pregunta)
+    if "clave sol" in pregunta_normalizada:
+        fuentes.extend(
+            [
+                (
+                    "https://www.gob.pe/393-obtener-clave-sol",
+                    "gob.pe - Obtener clave SOL",
+                ),
+                (
+                    "https://orientacion.sunat.gob.pe/1088-clave-sol-obtencion-recuperacion",
+                    "SUNAT - Clave SOL: obtención y recuperación",
+                ),
+            ]
+        )
+
+    if "ruc" in pregunta_normalizada and any(
+        termino in pregunta_normalizada
+        for termino in ("inscrib", "inscripcion", "que es", "persona natural")
+    ):
+        fuentes.append(
+            (
+                "https://www.gob.pe/284-inscripcion-en-el-ruc",
+                "gob.pe - Inscripción en el RUC",
+            )
+        )
+
+    if "renta" in pregunta_normalizada and any(
+        termino in pregunta_normalizada
+        for termino in ("anual", "declaracion jurada", "dj anual")
+    ):
+        # La URL del ejercicio consultado puede no existir todavía. Si no se
+        # indicó un año, también se intenta el último ejercicio publicado; el
+        # prompt obliga a distinguirlo del período vigente.
+        ejercicios = [anio]
+        if not re.search(r"\b20\d{2}\b", pregunta):
+            ejercicios.append(anio - 1)
+        for ejercicio in ejercicios:
+            fuentes.append(
+                (
+                    "https://renta.sunat.gob.pe/personas/"
+                    "cronograma-de-declaracion-renta-anual-"
+                    f"{ejercicio}-formulario-ndeg-709",
+                    f"SUNAT - Cronograma Renta Anual {ejercicio} (Formulario 709)",
+                )
+            )
+
+    if any(
+        termino in pregunta_normalizada
+        for termino in ("mef", "ministerio de economia", "comunicado")
+    ):
+        comunicado = re.search(
+            r"comunicado[^\d]{0,20}(\d{1,4})-(20\d{2})(?:-ef/50\.01)?",
+            pregunta,
+            re.I,
+        )
+        if comunicado:
+            numero, anio_comunicado = comunicado.groups()
+            fuentes.append(
+                (
+                    "https://www.mef.gob.pe/contenidos/presu_publ/comunicados/"
+                    f"Comunicado_{numero.zfill(4)}_{anio_comunicado}EF5001.pdf",
+                    f"MEF - Comunicado {numero.zfill(4)}-{anio_comunicado}-EF/50.01",
+                )
+            )
+        fuentes.append(
+            (
+                "https://www.mef.gob.pe/es/comunicados-e-instructivos",
+                "MEF - Comunicados e instructivos",
+            )
+        )
+
+    if "igv" in pregunta_normalizada:
+        fuentes.append(
+            (
+                "https://orientacion.sunat.gob.pe/igv-e-isc",
+                "SUNAT - Orientación sobre IGV e ISC",
+            )
+        )
+
     if "sbs" in pregunta_normalizada:
         fuentes.append(
             (
@@ -281,16 +389,18 @@ def _fuentes_directas(pregunta: str, fecha_referencia: date) -> list[tuple[str, 
 
 
 async def _resultados_brave(pregunta: str, maximo: int) -> list[tuple[str, str]]:
-    """Búsqueda opcional con Brave; requiere API key."""
+    """Búsqueda opcional con Brave; requiere API key y filtra dominios."""
     api_key = settings.web_search_api_key.strip()
-    if not api_key:
+    dominios = _dominios_permitidos()
+    if not api_key or not dominios:
         return []
+    filtro = " OR ".join(f"site:{dominio}" for dominio in dominios)
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             respuesta = await client.get(
                 "https://api.search.brave.com/res/v1/web/search",
-                params={"q": pregunta, "count": str(min(maximo, 20))},
+                params={"q": f"({filtro}) {pregunta}", "count": str(min(maximo, 20))},
                 headers={"Accept": "application/json", "X-Subscription-Token": api_key},
             )
             respuesta.raise_for_status()
@@ -432,28 +542,18 @@ async def _resultados_gobpe(pregunta: str, maximo: int) -> list[tuple[str, str]]
 
 
 async def _resultados_busqueda(pregunta: str, maximo: int) -> list[tuple[str, str]]:
-    """Descubre páginas oficiales sin depender de una sola API de pago."""
+    """Prioriza gob.pe; Brave/Bing son respaldos, nunca la vía automática inicial."""
     proveedor = settings.web_search_provider.strip().lower()
-    if proveedor in {"", "none", "off"}:
+    if proveedor in {"none", "off"}:
         return []
 
-    encontrados: list[tuple[str, str]] = []
-    if proveedor == "brave":
+    # Incluso una configuración antigua `bing` pasa por gob.pe primero. Así un
+    # secret ya desplegado no convierte a Bing en el proveedor principal.
+    encontrados = await _resultados_gobpe(pregunta, maximo)
+    if not encontrados and settings.web_search_api_key.strip():
         encontrados.extend(await _resultados_brave(pregunta, maximo))
-    elif proveedor == "gobpe":
-        encontrados.extend(await _resultados_gobpe(pregunta, maximo))
-    elif proveedor == "bing":
+    if not encontrados and proveedor != "gobpe":
         encontrados.extend(await _resultados_bing(pregunta, maximo))
-    elif proveedor == "auto":
-        # Brave solo si hay key; si no, Bing y luego el buscador de gob.pe.
-        if settings.web_search_api_key.strip():
-            encontrados.extend(await _resultados_brave(pregunta, maximo))
-        else:
-            encontrados.extend(await _resultados_bing(pregunta, maximo))
-        if len(encontrados) < maximo:
-            encontrados.extend(
-                await _resultados_gobpe(pregunta, maximo - len(encontrados))
-            )
 
     vistos: set[str] = set()
     unicos: list[tuple[str, str]] = []
@@ -469,10 +569,10 @@ async def _resultados_busqueda(pregunta: str, maximo: int) -> list[tuple[str, st
 
 async def _urls_candidatas(pregunta: str, fecha_referencia: date, maximo: int) -> list[tuple[str, str]]:
     candidatas = _fuentes_directas(pregunta, fecha_referencia)
+    candidatas.extend(await _resultados_busqueda(pregunta, maximo))
     restantes = max(0, maximo - len(candidatas))
     if restantes:
         candidatas.extend(_resultados_registrados(pregunta, restantes))
-    candidatas.extend(await _resultados_busqueda(pregunta, maximo))
 
     vistas: set[str] = set()
     resultado: list[tuple[str, str]] = []
@@ -625,8 +725,20 @@ async def recuperar_web(
 
     maximo = max(1, int(maximo_paginas))
     candidatas = await _urls_candidatas(pregunta, fecha_referencia, maximo)
+    directas = {
+        url: indice
+        for indice, (url, _titulo) in enumerate(
+            _fuentes_directas(pregunta, fecha_referencia)
+        )
+    }
     pendientes: list[tuple[float, str, str, int]] = [
-        (_puntuar(pregunta, f"{titulo} {url}"), url, titulo, 0)
+        (
+            _puntuar(pregunta, f"{titulo} {url}")
+            + (1000 - directas[url] if url in directas else 0),
+            url,
+            titulo,
+            0,
+        )
         for url, titulo in candidatas
     ]
     procesadas: set[str] = set()

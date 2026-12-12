@@ -105,20 +105,31 @@ class ModalLLMProvider:
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ]
-        try:
-            cliente = self._cliente()
-            resultado = await asyncio.to_thread(
-                cliente.chat.remote,
-                messages=mensajes,
-                schema=schema,
-                think=self.think,
-                num_ctx=self.num_ctx,
-                timeout_seconds=self.timeout_seconds,
-            )
-        except (ProveedorNoDisponibleError, ProveedorTimeoutError, ProveedorRespuestaInvalidaError):
-            raise
-        except Exception as exc:
-            raise _clasificar_error(exc) from exc
+        for intento in range(2):
+            try:
+                cliente = self._cliente()
+                resultado = await asyncio.to_thread(
+                    cliente.chat.remote,
+                    messages=mensajes,
+                    schema=schema,
+                    think=self.think,
+                    num_ctx=self.num_ctx,
+                    timeout_seconds=self.timeout_seconds,
+                )
+                break
+            except (ProveedorTimeoutError, ProveedorRespuestaInvalidaError):
+                raise
+            except ProveedorNoDisponibleError:
+                if intento == 1:
+                    raise
+            except Exception as exc:
+                error = _clasificar_error(exc)
+                if isinstance(error, ProveedorTimeoutError) or intento == 1:
+                    raise error from exc
+            # Un RemoteError inmediato puede coincidir con el reciclaje de un
+            # contenedor. Solo un reintento; después el servicio usa extractivo.
+            self._llm = None
+            await asyncio.sleep(2.0)
 
         if not isinstance(resultado, dict):
             raise ProveedorRespuestaInvalidaError(

@@ -115,6 +115,9 @@ os.environ["SEED_PASSWORD"] = "taxconfe-seed-123!"
 # La suite conserva cobertura del login local legado; en producción está
 # deshabilitado por defecto y la vista solo ofrece Auth0.
 os.environ["LOCAL_LOGIN_ENABLED"] = "true"
+# Las pruebas no dependen de red salvo las de retrieval web, que la activan
+# explícitamente y sustituyen las descargas por dobles locales.
+os.environ["WEB_RETRIEVAL_ENABLED"] = "false"
 
 
 async def _crear_base_si_falta() -> None:
