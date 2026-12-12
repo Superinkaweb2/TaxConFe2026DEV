@@ -476,3 +476,18 @@ async def health():
 3. ¿Los papeles de trabajo PT-01 a PT-12 incluyen casos con resultado final verificado? Los usaría como pruebas de oro del motor 621/617.
 4. ¿La Guía de casillas 621/617 corresponde a la versión vigente del formulario? (cambia con el tiempo y afecta el cálculo)
 5. ¿Dónde se desplegará en producción (servidor propio del cliente, VPS o nube)? Decide si se usa MinIO o S3 y el dimensionamiento de Ollama.
+
+## 8. Despliegue demo (Modal + Neon + Vercel + Auth0)
+
+> Sección agregada para la demo gratuita/mínimo costo (T6.2). No reemplaza la arquitectura local/producción descrita arriba.
+
+- **Frontend:** Vercel (Next.js, Root rontend). Redeploy por push a GitHub.
+- **API:** Modal, app 	ax-con-fe, función web pi (CPU 1 core / 2 GB, scaledown_window=60, max_containers=1). Sin Redis/worker: cargas y cruces no disponibles en demo.
+- **LLM/embeddings:** Modal clase Llm (GPU T4, 2 CPU / 8 GB, scaledown_window=120, max_containers=1, timeout 600). Ollama dentro de la imagen con modelos baked: qwen3:4b (LLM) y 
+omic-embed-text (embeddings 768). Sin endpoint web público; la API la invoca por .remote() (autenticación Modal).
+- **BD:** Neon PostgreSQL con pgvector. Migraciones aplicadas con modal run modal_app.py::migrar.
+- **Auth:** Auth0. Login local deshabilitado (LOCAL_LOGIN_ENABLED=false).
+- **Corpus:** se ingesta a Neon desde PC local con ackend/scripts/ingestar_neon.bat (Ollama local + 
+omic-embed-text). No se ingesta desde Modal.
+- **Configuración:** proveedores LLM_PROVIDER/EMBED_PROVIDER seleccionables (ollama local, modal en demo).
+- **Costo:** scale-to-zero en Modal; evitar deploys/pruebas repetidas; apagar borrando app/secret cuando no se use.

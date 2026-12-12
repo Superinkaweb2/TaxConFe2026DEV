@@ -75,6 +75,16 @@ Las tareas detalladas de cada día las redacta Claude (con los formatos reales d
 
 ## DÍA 6 — Despliegue público
 
-- **T6.1 Preparar despliegue público:** frontend en Vercel (Root Directory `frontend`) y API en la PC expuesta con el dominio fijo gratuito de ngrok. `NEXT_PUBLIC_API_URL` como única variable del frontend y todas las llamadas envían `ngrok-skip-browser-warning: true`; CORS configurable con `CORS_ORIGINS` (incluye `Authorization` y esa cabecera); seed con `SEED_PASSWORD` obligatoria salvo `ENV=development`; contraseña fuera de `DEMO.md` y de la salida de `DEMO_INICIAR.bat`; `DEMO_PUBLICO.bat` arranca todo, no abre el login local y levanta ngrok sin tokens en el archivo; `.gitignore` verificado; pasos en `docs/DESPLIEGUE.md`.
+- **T6.1 Preparar despliegue público (hecha):** frontend en Vercel (Root Directory `frontend`) y API en la PC expuesta con el dominio fijo gratuito de ngrok. `NEXT_PUBLIC_API_URL` como única variable del frontend y todas las llamadas envían `ngrok-skip-browser-warning: true`; CORS configurable con `CORS_ORIGINS` (incluye `Authorization` y esa cabecera); seed con `SEED_PASSWORD` obligatoria salvo `ENV=development`; contraseña fuera de `DEMO.md` y de la salida de `DEMO_INICIAR.bat`; `DEMO_PUBLICO.bat` arranca todo, no abre el login local y levanta ngrok sin tokens en el archivo; `.gitignore` verificado; pasos en `docs/DESPLIEGUE.md`.
   Aceptación: `pytest -q`, `npm run lint` y `npm run build` en verde.
+
+- **T6.2 Demo gratuita Modal + Neon + Vercel + Auth0 (esta tarea):** limpieza de artefactos, script `backend/scripts/ingestar_neon.bat` para ingestar corpus oficial a Neon desde PC (Ollama local, embeddings `nomic-embed-text` 768), ajustes RAG/UI (LLM_THINK/LLM_NUM_CTX, origen web marcado y etiqueta en UI, endpoint `POST /asistente/calentar`), `modal_app.py` mínimo (API CPU scale-to-zero + clase `Llm` GPU T4 scale-to-zero, sin endpoint público GPU, sin Redis/worker/corpus fake), proveedor `modal` seleccionable por env, docs y `.env` de ejemplo.
+  Aceptación: `pytest -q`, `npm run lint` y `npm run build` en verde. Sin `modal deploy` automático. Sin tocar `app/engine` ni debilitar validador de citas.
+
+### Pendientes (no ejecutar sin tarea)
+- Pruebas con el Excel real del gerente / batería completa.
+- Cargas y cruces en la nube (requiere Redis + worker y diseño de almacenamiento).
+- Validador de citas más estricto (cobertura de afirmaciones).
+- Diseño del chat (UX, historial, streaming si aplica).
+- Historial de chats por usuario/empresa.
 

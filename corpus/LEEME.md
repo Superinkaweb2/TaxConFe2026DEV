@@ -78,7 +78,7 @@ verifica nada ni pone `verificado: true`.
 La vigencia se controla con `vigente_desde` y `vigente_hasta`. Los PDF deben
 contener texto extraíble; un PDF escaneado se rechaza y no se aplica OCR.
 
-## Ingesta
+## Ingesta (local)
 
 ```powershell
 cd backend
@@ -88,3 +88,17 @@ cd backend
 El script usa el rol dueño, calcula el SHA-256 de cada archivo y evita duplicados.
 Los embeddings los genera el proveedor configurado en `.env`; los modelos no se
 escriben en el código.
+
+## Ingesta a Neon (demo cloud, desde tu PC)
+
+Usa Ollama local para generar embeddings y escribe en Neon (rol dueño). **No guarda la URL en disco**.
+
+```bat
+backend\scripts\ingestar_neon.bat
+```
+
+- Requiere Ollama con `nomic-embed-text` (embeddings 768 dims, mismos en ingesta y consulta).
+- Pide `DATABASE_URL_OWNER` de Neon sin eco.
+- Muestra `alembic current` y conteos finales (`fuente_normativa`, `fuente_chunk`).
+- Ejecuta `ingestar_corpus.py --ruta ..\corpus\oficial --reiniciar-oficial` (pide confirmación `SI`).
+- No lo ejecutes contra Neon sin revisar la URL/entorno.

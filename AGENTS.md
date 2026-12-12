@@ -23,11 +23,14 @@ Diseño completo: `docs/DISENO.md`. Lista de tareas: `docs/TAREAS.md`.
 7. **LLM y embeddings van detrás de interfaces** (`LLMProvider`, `EmbeddingProvider`). Configuración por `.env`, sin nombres de modelo escritos en el código.
 8. **RAG con cero alucinaciones:** respuestas con citas validadas por código contra los fragmentos recuperados; si no hay evidencia, abstención. Las fuentes de nivel 5 nunca se citan.
 9. **Dinero:** `numeric(18,2)` en BD y `Decimal` en Python. Nunca `float`.
-10. **Procesos pesados** (importar, cruzar, calcular, ingestar) van a workers ARQ, no dentro del request de la API.
+10. **Procesos pesados** (importar, cruzar, calcular, ingestar) van a workers ARQ, no dentro del request de la API. En la demo Modal (sin Redis/worker) las cargas/cruces NO funcionan; el asistente RAG sí.
 11. **Verificación de metadatos:** `verificado: true` solo lo pone un script tras una respuesta humana escrita (`scripts/confirmar_corpus.py` o `scripts/importar_fuentes.py --confirmar-lote`). El agente NUNCA lo pone.
+12. **Secretos:** nunca leer ni imprimir `.env`, `.env.modal*` ni tokens/keys. No subir secretos al repo.
 
 ## Stack
-Python 3.11+, FastAPI, SQLAlchemy 2 async + asyncpg, Alembic, pydantic-settings, pandas/openpyxl, ARQ + Redis, MinIO (S3), PostgreSQL 16 + pgvector, Ollama (`qwen2.5:3b`, `nomic-embed-text`) en desarrollo, Next.js (App Router) + Tailwind, pytest.
+- Local/dev: Python 3.11+, FastAPI, SQLAlchemy 2 async + asyncpg, Alembic, pydantic-settings, pandas/openpyxl, ARQ + Redis, MinIO (S3), PostgreSQL 16 + pgvector, Ollama (`qwen3:4b` LLM, `nomic-embed-text` embeddings, 768 dims), Next.js (App Router) + Tailwind, pytest.
+- Demo cloud (mínimo costo): Frontend en Vercel (push a GitHub redeploya), API en Modal (`app=tax-con-fe`, función web `api`), BD en Neon (PostgreSQL+pgvector), login Auth0. Sin Redis/worker en demo.
+- Modal: `api` en CPU pequeña (scale-to-zero) y clase `Llm` en GPU T4 (scale-to-zero) solo invocable por Modal (`.remote()`), sin endpoint web público. Modelos Apache-2.0/MIT: `qwen3:4b` y `nomic-embed-text`.
 
 ## Estructura (monorepo)
 ```
@@ -36,17 +39,24 @@ backend/migrations/
 frontend/
 corpus/  infra/  docs/
 ```
-`engine/` contiene `rules/`, `pdt621/`, `pdt617/`, `registry.py`. `rag/` contiene `providers/`, `ingest.py`, `retrieve.py`, `prompts.py`, `validate.py`.
+`engine/` contiene `rules/`, `pdt621/`, `pdt617/`, `registry.py`. `rag/` contiene `providers/`, `ingest.py`, `retrieve.py`, `prompts.py`, `validate.py`, `web.py`, `service.py`.
 
 ## Comandos
 ```
-docker compose up -d                          # postgres, redis, minio
+docker compose up -d                          # postgres, redis, minio (local)
 cd backend && .venv\Scripts\activate
-uvicorn app.main:app --reload                 # API
-arq app.workers.settings.WorkerSettings       # worker
+uvicorn app.main:app --reload                 # API local
+arq app.workers.settings.WorkerSettings       # worker local
 alembic upgrade head                          # migraciones
 pytest -q                                     # tests
-cd frontend && npm run dev                    # web
+cd frontend && npm run dev                    # web local
+
+# Modal (NO deploy automático; usar PYTHONIOENCODING=utf-8 y redirigir salida)
+# backend\.venv\Scripts\modal.exe deploy modal_app.py > deploy_out.txt 2>&1
+# backend\.venv\Scripts\modal.exe run modal_app.py::migrar > migrar_out.txt 2>&1
+
+# Ingesta corpus a Neon desde PC (pide DATABASE_URL_OWNER sin eco)
+backend\scripts\ingestar_neon.bat
 ```
 
 ## Convenciones

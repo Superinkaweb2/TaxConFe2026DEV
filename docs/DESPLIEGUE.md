@@ -1,147 +1,144 @@
-# Despliegue público sin costo
+# Despliegue demo (Vercel + Modal + Neon + Auth0)
 
-Objetivo: frontend en Vercel y API + PostgreSQL + Redis + worker en tu PC,
-expuestos con el dominio fijo gratuito de ngrok. Solo datos ficticios de demo.
+Guía para la demo gratuita/mínimo costo de **Tax con Fe**. Usa solo datos ficticios.
 
-## 1. Requisitos
+## Arquitectura (demo)
+- **Frontend:** Vercel (Next.js). Se redespliega al hacer `git push` a GitHub.
+- **API:** Modal (`app=tax-con-fe`, función web `api`). CPU pequeña, scale-to-zero.
+- **LLM/embeddings:** Modal clase `Llm` (GPU T4) con Ollama + `qwen3:4b` + `nomic-embed-text` (768 dims). Scale-to-zero. **Sin endpoint web público**: solo se invoca internamente desde la API por `.remote()` (autenticación de Modal).
+- **BD:** Neon PostgreSQL (+pgvector). Migraciones ya aplicadas; corpus se ingesta aparte.
+- **Auth:** Auth0 (login normal). `LOCAL_LOGIN_ENABLED=false`.
 
-- Cuenta gratuita de GitHub y repositorio **privado**.
-- Cuenta gratuita de Vercel conectada a GitHub.
-- Cuenta gratuita de ngrok y el CLI instalado (`ngrok version`).
-- Docker Desktop, Node.js, Python y el proyecto funcionando en local.
+### Limitaciones de esta demo
+- **Sin Redis ni worker ARQ.** Cargas de archivos y cruces **NO funcionan** en la demo cloud.
+- **Solo asistente RAG / consulta** (y pantallas que no dependan de worker).
+- La primera consulta puede demorar porque la GPU arranca en frío (normal en scale-to-zero).
+- Usa solo datos ficticios. No subir datos reales.
 
-## 2. Preparar `.env` en la raíz
+## Costos y cómo apagar todo (mínimo gasto)
+- **Modal:** escala a cero cuando no hay tráfico (`scaledown_window` corto). No dejes llamadas automáticas. Para apagar por completo: elimina el app/secret en Modal o no lo despliegues.
+- **Neon:** plan gratuito; puede suspenderse por inactividad.
+- **Vercel:** plan hobby; redespliega solo con push.
+- **Auth0:** plan gratuito.
+- **Recomendación:** no ejecutes `modal deploy` repetidamente; no hagas pruebas en bucle; apaga/borra el despliegue Modal si no se usa.
 
-Copia `.env.example` a `.env` si todavía no existe y ajusta como mínimo:
+## 1) Variables por servicio
 
-```dotenv
-ENV=production
-SEED_PASSWORD=<contraseña larga y única para los usuarios semilla>
-JWT_SECRET=<secreto largo y aleatorio>
-CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,https://<tu-proyecto>.vercel.app
-NGROK_DOMAIN=<tu-dominio>.ngrok-free.dev
-```
+### A. Modal secret `chullpi-env` (API + migrar + clase Llm)
+Crear/actualizar en Modal (Dashboard → Secrets → `chullpi-env`) con **estos nombres**:
 
-- `SEED_PASSWORD` es obligatoria con `ENV=production`; el seed falla si falta.
-- `CORS_ORIGINS` es una lista separada por comas, sin barra final. Agrega la URL
-  exacta de producción de Vercel y, si usas previews, sus URLs.
-- `NGROK_DOMAIN` es el dominio dev fijo de tu cuenta. Si lo dejas vacío, ngrok
-  usa automáticamente el dominio asignado a tu cuenta.
-- `.env` está ignorado por git. No lo subas, no lo pegues en el chat y no
-  escribas estos valores en `DEMO.md`, `.bat` ni en el repositorio.
+| Variable | Valor (ejemplo / instrucción) |
+|---|---|
+| `DATABASE_URL_OWNER` | `postgresql+asyncpg://OWNER:PASSWORD@HOST/neondb?ssl=require` (rol dueño Neon, para migraciones) |
+| `DATABASE_URL_APP` | `postgresql+asyncpg://chullpi_app:PASSWORD@HOST/neondb?ssl=require` (rol app sin BYPASSRLS) |
+| `DATABASE_URL_RAG` | `postgresql+asyncpg://chullpi_rag:PASSWORD@HOST/neondb?ssl=require` (solo lectura RAG) |
+| `ENV` | `production` |
+| `DEBUG` | `false` |
+| `JWT_SECRET` | secreto largo aleatorio |
+| `CORS_ORIGINS` | `https://TU-FRONTEND.vercel.app` (sin barra final; coma si hay varios) |
+| `LOCAL_LOGIN_ENABLED` | `false` |
+| `AUTH0_DOMAIN` | `tu-tenant.us.auth0.com` |
+| `AUTH0_CLIENT_ID` | Client ID de la app Auth0 |
+| `SUPERADMIN_EMAILS` | tu correo admin (coma si varios) |
+| `LLM_PROVIDER` | `modal` |
+| `LLM_MODEL` | `qwen3:4b` |
+| `EMBED_PROVIDER` | `modal` |
+| `EMBED_MODEL` | `nomic-embed-text` |
+| `LLM_TIMEOUT_SECONDS` | `120` |
+| `LLM_THINK` | `false` |
+| `LLM_NUM_CTX` | `4096` |
+| `RAG_INCLUIR_PRUEBA` | `true` |
+| `WEB_RETRIEVAL_ENABLED` | `false` (o `true` si configuras búsqueda) |
+| `WEB_SEARCH_PROVIDER` | vacío / `auto` / `brave` / `bing` / `gobpe` |
+| `WEB_SEARCH_API_KEY` | solo si el proveedor lo requiere |
+| `WEB_MAX_PAGES` | `3` |
+| `SITIOS_PERMITIDOS_PATH` | `/root/corpus/sitios_permitidos.yaml` |
+| `STORAGE_BACKEND` | `local` |
+| `STORAGE_LOCAL_DIR` | `/tmp/uploads` |
 
-`DEMO_PUBLICO.bat` fuerza `ENV=production`, así que no arranca si falta
-`SEED_PASSWORD`. `DEMO_INICIAR.bat` usa `ENV=development`.
+> No incluyas `REDIS_URL` en la demo (no hay worker). No pongas secretos en el repo.
 
-## 3. Subir el repositorio privado a GitHub
+### B. Vercel (Frontend, Project → Settings → Environment Variables)
+| Variable | Valor |
+|---|---|
+| `NEXT_PUBLIC_API_URL` | URL pública de Modal de la función `api` (sin barra final) |
+| `NEXT_PUBLIC_AUTH0_DOMAIN` | `tu-tenant.us.auth0.com` |
+| `NEXT_PUBLIC_AUTH0_CLIENT_ID` | Client ID Auth0 |
+| `NEXT_PUBLIC_AUTH0_AUDIENCE` | (si aplica; vacío si no se usa) |
 
-Desde la raíz del proyecto:
+`NEXT_PUBLIC_*` se incrusta en build: si cambia, redeploy.
 
+### C. Neon
+- BD PostgreSQL con extensiones usadas por migraciones (`vector`, `pg_trgm`, etc.).
+- Roles `chullpi_app` y `chullpi_rag` creados por migraciones/seed según el proyecto.
+- Migraciones aplicadas. `fuente_normativa` puede estar vacía hasta ejecutar ingesta.
+
+## 2) Desplegar API en Modal (manual, con cuidado)
+> No ejecutar automáticamente desde agentes. Requiere Modal CLI autenticado.
+
+En PowerShell (desde la raíz del repo):
 ```powershell
-git status
-git ls-files
-git add .
-git commit -m "T6.1: preparar despliegue publico"
-git remote -v
+$env:PYTHONIOENCODING="utf-8"
+backend/.venv/Scripts/modal.exe deploy modal_app.py > deploy_out.txt 2>&1
+# Espera ~60 segundos antes del siguiente comando Modal
 ```
-
-Si no hay remoto:
-
+Luego (solo si necesitas aplicar migraciones/seed/superadmin):
 ```powershell
-git remote add origin https://github.com/<usuario>/<repositorio>.git
-git branch -M main
-git push -u origin main
+$env:PYTHONIOENCODING="utf-8"
+backend/.venv/Scripts/modal.exe run modal_app.py::migrar > migrar_out.txt 2>&1
 ```
+Revisa `deploy_out.txt` / `migrar_out.txt` para ver la URL y el resultado.
 
-Antes de subir, revisa que `git ls-files` no muestre `.env`, `logs/`,
-`corpus/oficial/`, `node_modules/`, `.venv/` ni archivos reales de clientes.
-El repositorio debe crearse **privado** en GitHub.
+**Nombres que NO deben cambiar** (para conservar URL/estructura): app `tax-con-fe`, función web `api`.
 
-## 4. Importar el frontend en Vercel
+## 3) Ingestar corpus oficial a Neon (desde tu PC)
+Esto se hace en tu PC (usa Ollama local para embeddings) y escribe en Neon.
 
-1. En Vercel, **Add New → Project** e importa el repositorio privado.
-2. Framework Preset: **Next.js**.
-3. **Root Directory:** `frontend`.
-4. Build Command: `npm run build` (valor por defecto).
-5. Output Directory: `.next` (valor por defecto).
-6. En **Environment Variables**, agrega para Production (y Preview si aplica):
-
-   ```text
-   NEXT_PUBLIC_API_URL=https://<tu-dominio>.ngrok-free.dev
+1. Abre Docker/servicios locales **no necesarios** (no hace falta). Solo necesitas **Ollama** corriendo.
+2. Asegura el modelo: `ollama pull nomic-embed-text`.
+3. Ejecuta:
+   ```bat
+   backend\scripts\ingestar_neon.bat
    ```
+4. Pega la `DATABASE_URL_OWNER` de Neon cuando la pida (no se muestra en pantalla).
+5. El script verifica Ollama/modelo, muestra `alembic current`, pide confirmación `SI`, ejecuta ingesta y muestra conteos.
+6. Confirma que `fuente_chunk` > 0.
 
-   Es la única variable del frontend y debe coincidir exactamente con la URL
-   pública de la API, sin barra final.
-7. Pulsa **Deploy** y copia la URL de producción, por ejemplo
-   `https://tax-con-fe.vercel.app`.
+**Nota:** el script fuerza `EMBED_PROVIDER=ollama`, `EMBED_MODEL=nomic-embed-text`, `ENV=production`. No guarda la URL en disco.
 
-`NEXT_PUBLIC_API_URL` se incrusta en el build: si cambia el dominio de ngrok,
-actualiza la variable y vuelve a desplegar.
+## 4) Frontend en Vercel
+1. Importar repo en Vercel.
+2. Root Directory: `frontend`.
+3. Configurar variables de entorno (sección 1B).
+4. Deploy. Cada `git push` redespliega.
 
-Vuelve a `.env` y agrega esa URL de Vercel a `CORS_ORIGINS`.
+## 5) Auth0
+- Configura la app SPA/Next.js en Auth0 con los callbacks/URLs de Vercel.
+- El correo del usuario debe existir como usuario local/superadmin permitido por el backend (según reglas del proyecto).
+- `SUPERADMIN_EMAILS` en Modal controla el bootstrap de superadmin por `migrar`/script.
 
-## 5. Configurar ngrok
+## 6) Pruebas manuales (navegador)
+1. Abre la URL de Vercel.
+2. Inicia sesión con Auth0.
+3. Entra a una empresa y abre **Asistente**.
+4. Espera unos segundos (primer arranque en frío de GPU puede tardar).
+5. Haz una pregunta del corpus. Debe responder con citas o abstención controlada.
+6. Si la respuesta incluye fuente web, debe verse la etiqueta **«Fuente web · no verificada»**.
+7. Verifica que **cargas/cruces** muestran limitación (demo sin worker).
 
-El authtoken se configura una sola vez y ngrok lo guarda fuera del repositorio:
+## Cómo agregar documentos al corpus
+1. Coloca PDF/TXT/MD en `corpus/oficial/` con su `.meta.yaml`.
+2. Completa metadatos reales (nivel/tipo/título/fuentes). **No pongas `verificado: true`** salvo flujo humano de confirmación.
+3. Verifica con revisión humana y confirma con:
+   - `backend\scripts\confirmar_corpus.py` (o el flujo indicado por el proyecto)
+4. Reingesta a Neon con `backend\scripts\ingestar_neon.bat` (usa `--reiniciar-oficial`; pedirá confirmación `SI`).
 
-```powershell
-ngrok config add-authtoken <TU_TOKEN>
-```
-
-No escribas el token en `DEMO_PUBLICO.bat`, `.env`, `docs/` ni en ningún archivo
-versionado.
-
-El plan gratuito incluye un dominio dev fijo. Para verlo, entra a
-`https://dashboard.ngrok.com/domains` y copia el valor terminado en
-`.ngrok-free.dev` o `.ngrok-free.app`; colócalo en `NGROK_DOMAIN`.
-
-## 6. Arrancar la demo pública
-
-Haz doble clic en `DEMO_PUBLICO.bat` (raíz del proyecto). El script:
-
-- levanta PostgreSQL y Redis con Docker;
-- aplica migraciones y ejecuta el seed (exige `SEED_PASSWORD`);
-- inicia API, worker ARQ y el frontend local en segundo plano;
-- **no abre el login local**;
-- inicia ngrok hacia el puerto `8000` con `NGROK_DOMAIN`;
-- muestra la URL pública de la API y las instrucciones de Vercel.
-
-Espera el mensaje **DEMO PÚBLICA LISTA**. La API pública debe ser la misma que
-pusiste en `NEXT_PUBLIC_API_URL`. Si cambias `CORS_ORIGINS` o el dominio,
-cierra con `DEMO_CERRAR.bat` y vuelve a iniciar.
-
-Para cerrar todo (incluido ngrok): `DEMO_CERRAR.bat`.
-
-## 7. Probar
-
-1. Comprueba la API pública (usa `curl.exe` en Windows):
-
-   ```powershell
-   curl.exe -H "ngrok-skip-browser-warning: true" https://<tu-dominio>.ngrok-free.dev/health
-   ```
-
-   Debe responder `{"ok":true}`.
-
-2. Abre la URL de Vercel. Si es la primera visita al dominio ngrok, el
-   navegador puede mostrar una vez la advertencia de ngrok; las llamadas de la
-   aplicación ya envían `ngrok-skip-browser-warning: true`.
-3. Inicia sesión con un usuario semilla y la contraseña de `SEED_PASSWORD`.
-   Verifica en la pestaña Network que las llamadas a la API llevan
-   `ngrok-skip-browser-warning: true` y `Authorization`.
-4. Prueba el recorrido de `docs/DEMO.md`: cargas, cruce, alertas y asistente.
-5. Si aparece un error de CORS, revisa que `CORS_ORIGINS` tenga el origen exacto
-   de Vercel (con `https://` y sin `/` al final) y reinicia la demo.
-
-Los logs de los procesos quedan en `logs/` (ignorado por git). No los subas.
-
-## 8. Seguridad y límites del plan gratuito
-
-- El PC debe estar encendido, con Docker y ngrok activos; si se suspende, la API
-  deja de responder.
-- El plan gratuito de ngrok permite un dominio dev fijo y muestra una
-  advertencia a navegaciones HTML nuevas; las llamadas `fetch` de la aplicación
-  la evitan con la cabecera configurada.
-- Usa solo las empresas ficticias del seed. No cargues datos reales de clientes.
-- Mantén el repositorio privado, no publiques `.env` y usa una contraseña de
-  seed distinta a cualquier contraseña real. Al terminar la demo, cierra el
-  túnel con `DEMO_CERRAR.bat`.
+## Solución de problemas
+- **CORS en navegador:** revisa `CORS_ORIGINS` en Modal (URL exacta de Vercel, sin `/` final) y redeploy.
+- **401/403 Auth0:** revisa dominio/client/audience y que el usuario exista/esté permitido.
+- **Asistente tarda mucho la primera vez:** arranque en frío de GPU T4 (normal). Prueba de nuevo.
+- **Timeout del LLM:** revisa `LLM_TIMEOUT_SECONDS`, carga Modal, y logs de Modal.
+- **"No hay evidencia"/respuesta vacía:** corpus no ingestado en Neon o embeddings inconsistentes. Revisa conteos con ingesta.
+- **Cargas/cruces no funcionan:** esperado en demo (sin Redis/worker).
+- **Error de conexión BD:** revisa `DATABASE_URL_*` y `?ssl=require` en Neon.
+- **Modal CLI en Windows:** usa `$env:PYTHONIOENCODING="utf-8"`, redirige salida a archivo, espera 60s entre comandos.
