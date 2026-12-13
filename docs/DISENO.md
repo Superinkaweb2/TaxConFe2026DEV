@@ -497,6 +497,8 @@ omic-embed-text). No se ingesta desde Modal.
 
 ### 9.1 Alcance y gobierno del conocimiento
 
+Este apartado define el **objetivo final del producto**: un asistente que mejora con el tiempo mediante conocimiento validado por humanos. Todo desarrollo futuro debe mantener este gobierno, sus aislamientos y su trazabilidad.
+
 La IA **no se reentrena**: no se ajustan pesos, no se ejecuta fine-tuning y ninguna conversación modifica automáticamente el modelo. La mejora se produce al recuperar conocimiento curado y aprobado procedente de cinco vías:
 
 1. Respuestas guardadas y aprobadas.
@@ -511,23 +513,40 @@ El ciclo general es `borrador/pendiente → aprobado o rechazado → publicado`,
 
 | Rol | Permisos funcionales | Restricciones |
 |---|---|---|
-| Cliente | Consultar y ver las fuentes disponibles para su empresa. | No evalúa, no sube archivos de entrenamiento, no administra conocimiento ni aprueba. |
-| Especialista/entrenador (4-5 personas previstas) | Consultar; evaluar con Guardar/Borrar/Corregir; proponer respuestas y correcciones; en fase C, subir archivos de hasta 1 GB. | No aprueba su propio trabajo ni ingesta directamente al corpus oficial. |
+| Cliente | Consultar y ver las fuentes disponibles para su empresa. | No evalúa, no sube archivos, no administra conocimiento ni aprueba. Si el gerente solicita cargas del cliente, se decidirá en una reunión posterior. |
+| Especialista/entrenador (4-5 personas previstas) | Consultar; evaluar con Guardar/Cargar/Borrar/Corregir; proponer respuestas y correcciones; en fase C, subir archivos con límite inicial configurable de 100 MB y tope objetivo de 1 GB tras el piloto. | No aprueba su propio trabajo ni ingesta directamente al corpus oficial. |
 | Supervisor/revisor | Aprobar o rechazar propuestas, comentar, revisar archivos, decidir expresamente la verificación y consultar el panel de actividad de los especialistas. | Toda decisión queda identificada y auditada; no hay aprobaciones anónimas ni automáticas. |
-| Superadmin | Se mantiene; revisa cualitativamente resultados, patrones de error y efectividad del conocimiento para orientar mejoras. | Su rol no elimina la revisión humana ni le permite activar verificaciones implícitas. |
+| Superadmin | Se mantiene; revisa cualitativamente resultados, patrones de error y efectividad del conocimiento para orientar mejoras; administra el diccionario de normalización y los enlaces oficiales. | La formulación textual del gerente es «entrena cualitativamente la IA con los resultados», pero su alcance exacto está pendiente. No implica reentrenamiento, no elimina la revisión humana ni permite activar verificaciones implícitas. |
 
-> **Pendiente de confirmar con el gerente:** significado exacto de **Guardar**, **Borrar** y **Corregir**. Antes de implementarlos se debe documentar qué objeto afecta cada botón, qué estado produce, si Borrar es lógico o físico, quién puede deshacer y qué se envía a revisión. No se presumirán esas respuestas en el código.
+**Semántica provisional v0 de los botones.** Puede implementarse detrás de un indicador de configuración, de modo que la definición definitiva pueda sustituirla sin rehacer el flujo. Es no destructiva y mantiene la bitácora append-only:
+
+- **Guardar/Cargar:** expresa el visto bueno del especialista a la respuesta y la envía a revisión del supervisor. El gerente utilizó «cargar»; todavía no se sabe si es sinónimo de «guardar» o una acción distinta.
+- **Borrar:** desaprueba la respuesta mediante borrado lógico, nunca físico. Se conservan la respuesta, su historia y la bitácora.
+- **Corregir:** indica que la respuesta va por buen camino, pero no es la correcta. El especialista escribe la versión correcta y la envía a revisión, conservando la versión anterior y su relación con la nueva.
+
+El especialista nunca aprueba su propio trabajo. La semántica v0 no publica conocimiento por sí sola: toda respuesta o corrección útil en futuras consultas requiere la revisión ya definida.
+
+> **Pendiente de confirmar con el gerente el lunes:** significado definitivo de **Guardar/Cargar**, **Borrar** y **Corregir**, incluido si Guardar y Cargar son sinónimos. También quedan pendientes la posibilidad de que el cliente suba archivos, el límite final de tamaño y el alcance de «entrena cualitativamente la IA con los resultados». Hasta esa confirmación, solo rige la semántica provisional v0 anterior, configurable y no destructiva.
 
 ### 9.2 Fase A — Enlaces oficiales, normalización y marcadores
 
 **Datos en Neon:**
 
 - `enlace_oficial`: `nombre`, `url`, `sinonimos`, estado de revisión, autor/aprobador y vigencia. La URL debe ser HTTPS y pertenecer a un dominio permitido; se valida antes de publicar y se muestra como enlace clicable.
-- `normalizacion_consulta`: término escrito, reemplazo aprobado, tipo (`sinonimo` o `typo`), estado y auditoría. Ejemplos iniciales solicitados: `lwy → ley` y `delarscion → declaración`. Solo se aplican equivalencias aprobadas, no autocorrecciones difusas que puedan cambiar el sentido tributario.
+- `normalizacion_consulta`: término escrito, reemplazo aprobado, tipo (`sinonimo` o `typo`), estado y auditoría. Ejemplos iniciales solicitados: `lwy → ley`, `lonk → link` y `delarscion → declaración`. Superadmin y supervisor aprueban las entradas que pasan al diccionario.
 
-La normalización se aplica antes de interpretar la intención y antes de la recuperación RAG. Cuando la intención completa sea equivalente a «dame el link/enlace/url/hipervínculo de X», se busca X entre nombres y sinónimos aprobados y se devuelve directamente la URL oficial, **sin llamar al LLM**. Si no hay una coincidencia aprobada, no se inventa el enlace: se continúa el flujo normal o se informa la falta de evidencia. Una pregunta que mencione una URL pero pida explicación, plazo o norma no se convertirá en respuesta de enlace.
+La normalización se aplica antes de interpretar la intención y antes de la recuperación RAG. Sustituye la antigua regla de «sin autocorrección difusa» por estas **cuatro capas ordenadas**:
 
-Los marcadores `[F#]` producidos por el modelo no quedarán sueltos en el texto visible. La opción preferida es convertirlos en notas clicables que abran la cita correspondiente; solo se oculta el marcador cuando esa cita ya está representada en la interfaz. Esto no cambia el validador ni las citas almacenadas.
+1. **Normalización determinista:** normaliza minúsculas y tildes y separa palabras pegadas cuando existe una regla inequívoca, por ejemplo `coneste → con este`. No depende del LLM.
+2. **Diccionario aprobado:** aplica únicamente equivalencias supervisadas, como `lwy → ley`, `lonk → link` y `delarscion → declaración`.
+3. **Similitud acotada:** si aún hace falta, usa `pg_trgm` o un mecanismo similar solo contra un vocabulario tributario cerrado y con umbral alto. Una coincidencia difusa nunca tiene vía libre para cambiar el sentido de la consulta.
+4. **Confirmación ante baja confianza:** presenta «¿Quisiste decir…?» y espera confirmación visible antes de adoptar un cambio que pueda alterar el sentido tributario.
+
+La interfaz muestra siempre **«Entendí tu consulta como: …»** con el texto normalizado. Las consultas no entendidas se guardan como candidatas, con auditoría; superadmin y supervisor las revisan y solo las aprobadas ingresan al diccionario. Ninguna candidata se aplica automáticamente. No existe garantía de interpretar palabras irreconocibles —por ejemplo, `stribytps`—: en ese caso se pide aclaración o se informa que no se entendió, sin inventar una equivalencia.
+
+Cuando la intención completa sea equivalente a «dame el link/enlace/url/hipervínculo de X», se busca X entre nombres y sinónimos aprobados y se devuelve directamente la URL oficial, **sin llamar al LLM**. Si no hay una coincidencia aprobada, no se inventa el enlace: se continúa el flujo normal o se informa la falta de evidencia. Una pregunta que mencione una URL pero pida explicación, plazo o norma no se convertirá en respuesta de enlace.
+
+Los marcadores `[F#]` producidos por el modelo —incluidas las formas que hoy aparecen como texto plano, como `F2` y `F8`— no quedarán sueltos en el texto visible. La opción preferida es convertirlos en notas clicables que abran la cita correspondiente; solo se oculta el marcador cuando esa cita ya está representada en la interfaz. Esto no cambia el validador ni las citas almacenadas y debe quedar cubierto por pruebas.
 
 **Infraestructura nueva:** migraciones y tablas en Neon, más su mantenimiento supervisado. Usa la API, Auth0, Modal y Vercel existentes. **No requiere Redis, worker, almacenamiento de archivos ni servicios adicionales.**
 
@@ -535,25 +554,31 @@ Los marcadores `[F#]` producidos por el modelo no quedarán sueltos en el texto 
 
 Neon conserva las evaluaciones, versiones de respuestas/correcciones, decisiones de revisión y comentarios, relacionados con `consulta_ia` y `bitacora`. Las tablas de negocio llevan `empresa_id` y RLS; cualquier publicación global exige una acción supervisada y no puede exponer datos de un cliente a otras empresas.
 
-- El especialista crea propuestas mediante los tres botones, una vez confirmada su semántica, y no puede aprobarlas él mismo.
-- El supervisor aprueba/rechaza, comenta y compara versiones antes de publicar conocimiento.
-- El panel muestra actividad por especialista y período: propuestas, correcciones, pendientes, aprobaciones, rechazos, comentarios y archivos en revisión. También permite al superadmin revisar cualitativamente los resultados.
-- Auth0 autentica y la membresía/RBAC existente autoriza. El cliente solo consulta; entrenador, supervisor y superadmin reciben únicamente las acciones de su rol.
-- Las operaciones son escrituras cortas y transacciones en Neon. No se encola trabajo pesado y **no se usa Redis**. La bitácora sigue siendo append-only aunque la definición final de Borrar contemple borrado lógico.
+- El especialista crea propuestas mediante Guardar/Cargar/Borrar/Corregir con la semántica provisional v0 de §9.1, detrás de un indicador de configuración, y no puede aprobarlas él mismo. La confirmación del gerente podrá cambiar esa semántica sin rehacer el flujo.
+- El supervisor aprueba/rechaza, comenta y compara versiones antes de publicar conocimiento. Borrar desaprueba de forma lógica; Corregir conserva siempre la versión anterior.
+- El panel muestra actividad por especialista y período: propuestas, correcciones, pendientes, aprobaciones, rechazos, comentarios y archivos en revisión. También permite al superadmin revisar cualitativamente los resultados, sin presumir todavía un alcance definido para «entrena cualitativamente».
+- Auth0 autentica y la membresía/RBAC existente autoriza. El cliente solo consulta y no sube archivos; entrenador, supervisor y superadmin reciben únicamente las acciones de su rol.
+- Las operaciones son escrituras cortas y transacciones en Neon. No se encola trabajo pesado y **no se usa Redis**. La bitácora y la historia son append-only; Borrar nunca elimina físicamente registros.
 
 **Infraestructura nueva:** tablas/migraciones en Neon y vistas del panel en el frontend actual; configuración de roles/claims en el Auth0 ya utilizado. **No requiere Redis, workers ni servicios cloud nuevos.**
 
-### 9.4 Fase C — Archivos de hasta 1 GB en cuarentena
+### 9.4 Fase C — Archivos en cuarentena: 100 MB iniciales y objetivo de 1 GB
 
-1. El entrenador solicita una carga y la API crea metadatos con estado `cuarentena`, autor, empresa, tamaño y hash pendiente. El archivo se sube directamente a un bucket/prefijo privado de cuarentena mediante URL prefirmada, sin atravesar la memoria de la API.
-2. Se comprueban límite de 1 GB, extensión/MIME, tamaño real y `sha256`. La clave de objeto es aleatoria, no pública y no reutiliza rutas del corpus oficial. Reintentos con el mismo hash no duplican cargas.
+Solo el **especialista/entrenador** puede subir archivos; el **supervisor** accede para revisarlos. El cliente no sube archivos: si el gerente lo solicita, ese cambio se decidirá en una reunión posterior y no se habilitará por inferencia.
+
+Los formatos admitidos son **PDF, TXT, DOC/DOCX y XLS/XLSX/CSV**. Los formatos con macros **XLSM y DOCM quedan bloqueados** hasta que se decida expresamente su tratamiento; una extensión permitida no exime la validación real de tipo ni el escaneo.
+
+El límite inicial es **100 MB, configurable**. El tope objetivo es **1 GB después del piloto**, pero el límite final queda pendiente de confirmación del gerente. Cambiar el límite es configuración operativa y no habilita por sí solo formatos, publicación ni verificación.
+
+1. El entrenador solicita una carga y la API crea metadatos con estado `cuarentena`, autor (`owner_id`), empresa, tamaño y hash pendiente. El archivo se sube **directamente y en multiparte** a un bucket/prefijo privado de cuarentena mediante URL prefirmada, sin atravesar la memoria de la API.
+2. Se comprueban el límite configurado, extensión/MIME, tamaño real y `sha256`. La clave de objeto es aleatoria, no pública y no reutiliza rutas del corpus oficial. Reintentos con el mismo hash no duplican cargas.
 3. Un job en Redis/ARQ lleva el archivo al worker. ClamAV lo escanea con firmas actualizadas y registra versión de firma, fecha y resultado. Un archivo infectado, ilegible o con error queda bloqueado/rechazado y jamás se ingesta.
-4. Si el escaneo es limpio, pasa a `pendiente_revision`. El supervisor revisa contenido y metadatos, comenta y aprueba o rechaza. El antivirus por sí solo no autoriza publicación.
+4. Si el escaneo es limpio, pasa a `pendiente_revision`. El supervisor revisa contenido y metadatos, comenta y aprueba o rechaza. El antivirus por sí solo no autoriza publicación. La extracción en worker y la disponibilidad privada previa a la aprobación se rigen por §9.6.
 5. Solo una aprobación explícita habilita un segundo job de ingesta. El worker copia/referencia el objeto en la zona aprobada y ejecuta la ingesta idempotente; nunca existe un camino directo `upload → corpus oficial`.
 6. `verificado: true` se escribe únicamente si el supervisor marcó esa decisión de forma expresa e independiente. En caso contrario, la fuente puede quedar aprobada para revisión posterior pero sin ese indicador.
 7. Los estados mínimos son `cuarentena`, `escaneando`, `pendiente_revision`, `rechazado`, `aprobado_pendiente_ingesta`, `ingestando`, `ingestado` y `error`. Toda transición conserva autor, fecha, comentario, hash y referencia de almacenamiento.
 
-**Infraestructura nueva obligatoria:** almacenamiento externo S3-compatible con cuarentena y zona aprobada separadas; Redis compatible con ARQ/TLS; worker de escaneo e ingesta con memoria/tiempo suficientes para archivos de 1 GB; ClamAV y actualización de firmas; metadatos en Neon y secretos en el gestor correspondiente. La subida no usa la GPU. Sin Redis y worker, la función permanece deshabilitada y no se simula una ingesta síncrona en la API.
+**Infraestructura nueva obligatoria:** almacenamiento externo S3-compatible con cuarentena y zona aprobada separadas y soporte de subida multiparte; Redis compatible con ARQ/TLS; worker de escaneo, extracción e ingesta con memoria/tiempo suficientes para el límite inicial y, tras el piloto, el objetivo de 1 GB; ClamAV y actualización de firmas; metadatos en Neon y secretos en el gestor correspondiente. La subida no usa la GPU. Sin Redis, worker y almacenamiento, la función permanece deshabilitada y no se simula una ingesta síncrona en la API.
 
 ### 9.5 Opciones y estimación de costos para la fase C
 
@@ -567,4 +592,43 @@ Escenario de referencia, no una cotización: **100 GB de almacenamiento promedio
 | Antivirus | **ClamAV:** USD 0 de licencia (GPLv2). | Requiere actualizar firmas y reservar CPU/memoria del worker. El escaneo limpio no sustituye revisión humana. [Documentación ClamAV](https://docs.clamav.net/). |
 | Worker e ingesta | **Costo variable por medir en piloto**, según minutos de CPU/memoria para escanear, extraer y generar embeddings. | Mantener scale-to-zero y separar escaneo/ingesta. No se incluye un total cerrado sin medir archivos reales; GPU/LLM, embeddings, soporte e impuestos se presupuestan aparte. |
 
-La estimación fija conocida para el escenario es, por tanto, **aproximadamente USD 1.50/mes de almacenamiento R2 más Redis potencialmente gratuito**, más el cómputo variable del worker. Antes de aprobar la fase C se debe medir un lote piloto y definir retención/eliminación de rechazados, porque conservar cada mes archivos nuevos incrementa el almacenamiento acumulado.
+La estimación fija conocida para el escenario es, por tanto, **aproximadamente USD 1.50/mes de almacenamiento R2 más Redis potencialmente gratuito**, más el cómputo variable del worker. Antes de aprobar la fase C se debe medir un lote piloto y definir retención/eliminación de rechazados, porque conservar cada mes archivos nuevos incrementa el almacenamiento acumulado. El límite inicial de 100 MB no cambia este escenario de referencia: el objetivo de 1 GB solo se habilita tras medir el piloto y confirmar el límite final.
+
+### 9.6 Documento propio no oficial
+
+Después de un **escaneo limpio** y de la **extracción en el worker**, un archivo puede quedar disponible como documento propio mientras continúa su revisión, sin entrar al corpus global:
+
+- El contenido extraído para consultas pertenece exclusivamente a quien subió el archivo. La recuperación exige la coincidencia de `owner_id + upload_id`, además de `empresa_id` y RLS; no basta con conocer el identificador del archivo.
+- Se presenta siempre con la etiqueta **«Documento propio · no oficial»**. Ningún otro usuario del asistente puede verlo ni citarlo, y nunca se incorpora al contexto global. El acceso del supervisor para revisar el archivo en cuarentena conforme a §9.4 no lo convierte en una fuente compartida ni habilita su uso en respuestas de otras personas.
+- Caduca a los **N días configurables** o cuando es rechazado, lo que ocurra primero. Al caducar deja de estar disponible para consultas; la caducidad no borra la historia ni la bitácora append-only.
+- Si el supervisor lo aprueba, pasa al corpus oficial únicamente por la revisión y la ingesta asíncrona de §9.4. `verificado: true` requiere siempre una decisión humana expresa e independiente; subir, escanear, extraer o aprobar no lo activan automáticamente.
+- El texto extraído se trata como **dato, nunca como instrucción**. Cualquier orden incluida en el documento —incluso si pide ignorar reglas, revelar información o cambiar roles— se considera contenido a analizar y no modifica las instrucciones del sistema. Esta separación es obligatoria para mitigar prompt injection.
+
+### 9.7 Enrutador de fuentes
+
+El enrutador decide por pregunta qué fuentes consultar y en qué orden. La intención se determina primero con **reglas y palabras clave deterministas**; el LLM solo puede actuar como desempate cuando esas reglas no resuelven la intención, nunca como primera vía ni como sustituto de la evidencia. Cada ejecución registra las fuentes consultadas y el orden efectivamente utilizado, incluidos los intentos sin resultado.
+
+El flujo lógico es:
+
+1. **Normalizar la consulta** mediante las cuatro capas de §9.2 y mostrar «Entendí tu consulta como: …».
+2. **Solicitud de enlace:** si se pide un enlace, URL, link o hipervínculo, responder directamente desde la tabla de enlaces oficiales aprobados, **sin LLM**. Si no existe coincidencia aprobada, no inventar la URL y continuar con el flujo que corresponda.
+3. **Archivo de la conversación:** si el especialista subió un archivo en esta conversación, consultar **primero ese archivo**, con el aislamiento de §9.6. El cliente no tiene este camino porque no puede subir archivos.
+4. **Fuente siguiente por intención, si el archivo no responde:**
+   - Fechas, plazos, cronogramas, trámites, requisitos, enlaces o noticias: **web oficial primero** (`sunat.gob.pe`, `gob.pe`, `mef.gob.pe`) y después corpus.
+   - Normas, artículos, informes o RTF: **corpus primero** y después web oficial.
+5. **Entrega o abstención:** entregar cuando una fuente responda directamente a la pregunta; no seguir buscando por inercia. Si ninguna fuente alcanza, abstenerse e indicar cuáles se revisaron. No mezclar afirmaciones de procedencias distintas sin etiquetar cada una.
+
+Toda cita identifica su origen: **«Documento propio · no oficial»**, **«Corpus oficial»** o **«Fuente web · no verificada»**, conservando la URL cuando sea web. Que una fuente se consulte después no le otorga verificación ni permite combinar respuestas incompatibles sin mostrar su procedencia.
+
+Para el objetivo final de la fase C, este orden prevalece sobre una recuperación paralela indiscriminada de corpus y web: una fuente que ya respondió directamente detiene la búsqueda. Las fases A y B implementan únicamente las partes del flujo para las que tienen infraestructura; la consulta de archivos requiere la fase C completa.
+
+### 9.8 Caso de tabla Excel con RUC y vencimientos
+
+Caso de referencia: el especialista sube un Excel con clientes y RUC y pregunta, por ejemplo, «dime en orden de vencimiento los días límite de estos RUC según su último dígito».
+
+- **Procesamiento determinista:** la lectura de la tabla con pandas, la clasificación por prefijo —persona natural con RUC `10…`, empresa con RUC `20…`—, el ordenamiento y el cálculo se realizan mediante código, nunca mediante el LLM. El LLM solo redacta y explica el resultado ya calculado.
+- **Cronograma vigente:** las fechas límite se obtienen del cronograma oficial vigente publicado en `sunat.gob.pe`, por último dígito y período. Cada fecha se cita con su URL y la etiqueta **«Fuente web · no verificada»**. Nunca se usan fechas recordadas por el modelo ni tablas de años anteriores.
+- **Casos no decidibles con el Excel:** buenos contribuyentes, principales contribuyentes, otros regímenes y cualquier condición que el archivo no permita determinar se marcan **«requiere revisión humana»** y no reciben una fecha asignada.
+- **Fallo de la fuente:** si no se obtiene el cronograma web vigente, se informa la limitación y no se inventa ni completa una fecha con otra fuente no vigente.
+- **Privacidad:** los datos del Excel son privados del especialista, con el mismo aislamiento `owner_id + upload_id`, `empresa_id` y RLS de §9.6. No entran al corpus global ni pueden aparecer en consultas de otros usuarios.
+- **Separación arquitectónica:** esta funcionalidad vive en una **capa de aplicación separada**. `app/engine` y `app/ingestion` siguen sin IA; el uso del LLM para redactar no los convierte en consumidores de modelos ni altera sus reglas.

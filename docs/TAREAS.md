@@ -90,57 +90,99 @@ Las tareas detalladas de cada día las redacta Claude (con los formatos reales d
 
 ## Roles y entrenamiento supervisado
 
-Diseño de referencia: `docs/DISENO.md` §9. La IA no se reentrena; se mejora únicamente con respuestas, correcciones, documentos, sinónimos/typos y enlaces oficiales aprobados. Cliente = solo consulta; especialista/entrenador (4-5) = consulta y propone; supervisor/revisor = revisa, comenta y aprueba/rechaza; superadmin = evalúa cualitativamente resultados. Ninguna aprobación activa `verificado: true` sin decisión humana explícita del supervisor.
+Diseño de referencia: `docs/DISENO.md` §9. Estas fases persiguen el objetivo final de un asistente que mejora con conocimiento validado por humanos. La IA no se reentrena; se mejora únicamente con respuestas, correcciones, documentos, sinónimos/typos y enlaces oficiales aprobados. Cliente = solo consulta y sin carga de archivos; especialista/entrenador (4-5) = consulta, propone y, en fase C, sube; supervisor/revisor = revisa, comenta y aprueba/rechaza; superadmin = evalúa cualitativamente resultados y administra diccionario y enlaces. Ninguna aprobación activa `verificado: true` sin decisión humana explícita del supervisor.
 
-> **Bloqueo pendiente del gerente:** confirmar por escrito el significado exacto de **Guardar**, **Borrar** y **Corregir**: objeto afectado, estado resultante, alcance, borrado lógico/físico, posibilidad de deshacer y qué se envía a revisión. No implementar esos botones ni sus transiciones mientras esta definición esté pendiente.
+> **Semántica provisional v0, pendiente del gerente el lunes:** Guardar/Cargar da visto bueno y envía a revisión, sin saber aún si ambos nombres son sinónimos; Borrar desaprueba con borrado lógico, nunca físico; Corregir crea una versión correcta para revisión y conserva la anterior. Puede implementarse detrás de un indicador de configuración para sustituir la definición sin rehacer el flujo. El entrenador no aprueba su propio trabajo y la bitácora permanece append-only. La definición definitiva sigue pendiente, pero ya no bloquea esta versión no destructiva.
 
-### Fase A — Enlaces oficiales y normalización
+### Fase A — Enlaces oficiales, normalización y marcadores
 
-**T7.A Enlaces directos, typos y citas visibles**
+**T7.A Enlaces directos, normalización en cuatro capas y citas visibles**
 
-Crear en Neon la tabla de enlaces oficiales (`nombre`, `url`, `sinonimos`, revisión/vigencia) y la tabla de normalización de consultas, ambas con aprobación supervisada y auditoría. Normalizar antes de recuperar, incluyendo inicialmente `lwy → ley` y `delarscion → declaración`. Resolver «dame el link/enlace/url/hipervínculo de X» directamente desde enlaces aprobados, sin LLM. Convertir `[F#]` en notas clicables a sus citas u ocultarlos solo cuando la cita ya esté visible, sin tocar el validador.
+Crear en Neon la tabla de enlaces oficiales (`nombre`, `url`, `sinonimos`, revisión/vigencia) y la tabla de normalización de consultas, ambas con aprobación supervisada y auditoría. Normalizar antes de interpretar o recuperar con cuatro capas: (1) reglas deterministas para minúsculas, tildes y palabras pegadas como `coneste`; (2) diccionario aprobado con `lwy → ley`, `lonk → link` y `delarscion → declaración`; (3) similitud `pg_trgm` o similar solo contra vocabulario tributario cerrado y con umbral alto; (4) pregunta «¿Quisiste decir…?» ante baja confianza. Mostrar siempre «Entendí tu consulta como: …». Guardar las consultas no entendidas como candidatas, sin aplicarlas hasta su aprobación por superadmin y supervisor.
+
+Resolver «dame el link/enlace/url/hipervínculo de X» directamente desde enlaces aprobados, sin LLM. Convertir `[F#]` y las formas visibles `F2`/`F8` en notas clicables a sus citas u ocultarlos solo cuando la cita ya esté visible, sin tocar el validador.
 
 **Infraestructura nueva requerida:** migraciones/tablas en Neon y mantenimiento supervisado. Reutiliza Auth0, API Modal y frontend Vercel. **No requiere Redis, worker, almacenamiento externo ni otro servicio.**
 
 **Criterios de aceptación:**
 1. Una URL solo se publica si es HTTPS, pertenece a un dominio permitido y tiene aprobación del supervisor; borradores/rechazados nunca se devuelven como oficiales.
-2. Para cada forma «link», «enlace», «url» e «hipervínculo», una coincidencia aprobada devuelve el enlace clicable y una prueba con espía confirma **cero llamadas al LLM**. Una consulta sin coincidencia no inventa URL.
-3. `lwy` y `delarscion` se normalizan como se indicó; las equivalencias no aprobadas no se aplican y una pregunta que pide explicación no se confunde con una solicitud de enlace.
-4. Los `[F#]` no quedan como texto suelto: abren su cita o desaparecen cuando la tarjeta de cita correspondiente está disponible. Las citas y el validador siguen intactos.
-5. Cliente no administra enlaces/sinónimos; entrenador propone pero no se autoaprueba; supervisor decide. `pytest`, lint y build en verde.
+2. Para cada forma «link», «enlace», «url» e «hipervínculo», una coincidencia aprobada devuelve el enlace clicable y una prueba con espía confirma **cero llamadas al LLM**. Una consulta sin coincidencia no inventa URL y una pregunta que pide explicación no se confunde con una solicitud de enlace.
+3. Pruebas unitarias cubren normalización determinista de minúsculas, tildes y `coneste`, y las equivalencias `lwy`, `lonk` y `delarscion`. Las equivalencias no aprobadas no se aplican.
+4. La similitud solo consulta el vocabulario tributario cerrado con el umbral alto configurado. Baja confianza produce «¿Quisiste decir…?», toda respuesta muestra «Entendí tu consulta como: …» y ningún cambio del sentido tributario se adopta sin confirmación visible.
+5. Una palabra irreconocible como `stribytps` no recibe una corrección inventada: se pide aclaración o se informa que no se entendió. La consulta queda como candidata auditada y solo entra al diccionario tras la aprobación definida; ninguna candidata se autoaplica.
+6. Los `[F#]`, incluidos casos `F2` y `F8`, no quedan como texto plano no clicable: abren su cita o desaparecen cuando la tarjeta de cita correspondiente está disponible. Una prueba de interfaz cubre ambas salidas y verifica que citas y validador siguen intactos.
+7. Cliente no administra enlaces/sinónimos ni sube archivos; entrenador puede proponer pero no se autoaprueba; superadmin y supervisor gestionan las aprobaciones de normalización según su rol. El flujo funciona sin Redis. `pytest`, lint y build en verde.
 
 ### Fase B — Evaluación, aprobación y panel de actividad
 
-**T7.B Guardar/Borrar/Corregir y supervisión en Neon**
+**T7.B Guardar/Cargar/Borrar/Corregir, roles y supervisión en Neon**
 
-Implementar las acciones de evaluación solo después de resolver el bloqueo del gerente. Registrar propuestas, versiones, correcciones, decisiones y comentarios en Neon; publicar para futuras consultas únicamente respuestas/correcciones aprobadas. Añadir panel del supervisor con actividad por especialista y período, archivos pendientes cuando exista la fase C y visión cualitativa para superadmin.
+Implementar las acciones de evaluación con la **semántica provisional v0**, detrás de un indicador de configuración que permita adoptar la definición definitiva sin rehacer el flujo. Registrar propuestas, versiones, correcciones, decisiones y comentarios en Neon; publicar para futuras consultas únicamente respuestas/correcciones aprobadas. Añadir panel del supervisor con actividad por especialista y período, archivos pendientes cuando exista la fase C y visión cualitativa para superadmin. Configurar los roles con Auth0, sin conceder carga al cliente ni autoaprobación al entrenador.
 
 **Infraestructura nueva requerida:** tablas/migraciones en Neon y vistas en el frontend actual; roles/claims en el Auth0 existente. **No requiere Redis ni workers**, porque las operaciones son escrituras cortas. No se habilita almacenamiento de archivos en esta fase.
 
 **Criterios de aceptación:**
-1. La especificación confirmada de Guardar/Borrar/Corregir queda anexada y las transiciones implementadas coinciden exactamente con ella; la historia y `bitacora` permanecen append-only.
-2. Cliente recibe 403/sin controles para evaluar, subir o aprobar. Los 4-5 entrenadores consultan y proponen, pero no pueden aprobar su propio trabajo. Supervisor aprueba/rechaza y comenta; superadmin accede al análisis cualitativo.
-3. Solo respuestas y correcciones aprobadas se publican como conocimiento; rechazos y borradores no mejoran ni contaminan el contexto. Cada versión conserva autor, revisor, fecha, comentario y consulta de origen.
-4. El panel filtra por especialista/período/estado y muestra propuestas, pendientes, aprobaciones, rechazos, correcciones y comentarios sin exponer datos de otra empresa (RLS verificada con dos empresas).
-5. Una prueba demuestra que el flujo funciona sin Redis. `verificado: true` permanece desactivado salvo decisión expresa e independiente del supervisor. `pytest`, lint y build en verde.
+1. Con el indicador habilitado, Guardar/Cargar expresa visto bueno y envía a revisión; Borrar desaprueba mediante borrado lógico y una prueba confirma que no hay borrado físico; Corregir envía la versión escrita por el especialista a revisión y conserva la anterior. La historia y `bitacora` permanecen append-only.
+2. La versión de semántica y sus transiciones quedan identificadas y son sustituibles por configuración cuando el gerente confirme la definición, sin rehacer el flujo ni alterar la historia. Hasta entonces se muestra/documenta como provisional v0 y no se presume que Guardar y Cargar sean sinónimos definitivos.
+3. Cliente recibe 403/sin controles para evaluar, subir o aprobar. Los 4-5 entrenadores consultan y proponen, pero no pueden aprobar su propio trabajo. Supervisor aprueba/rechaza y comenta; superadmin accede al análisis cualitativo y administra diccionario/enlaces sin activar verificaciones implícitas.
+4. Solo respuestas y correcciones aprobadas se publican como conocimiento; rechazos, desaprobaciones y borradores no mejoran ni contaminan el contexto. Cada versión conserva autor, revisor, fecha, comentario y consulta de origen.
+5. El panel filtra por especialista/período/estado y muestra propuestas, pendientes, aprobaciones, rechazos, correcciones y comentarios sin exponer datos de otra empresa (RLS verificada con dos empresas).
+6. Una prueba demuestra que el flujo funciona sin Redis. `verificado: true` permanece desactivado salvo decisión expresa e independiente del supervisor. `pytest`, lint y build en verde.
 
-### Fase C — Subida de archivos en cuarentena e ingesta aprobada
+### Fase C — Archivos privados, enrutador de fuentes y caso Excel
 
-**T7.C1 Carga externa, hash y antivirus**
+**T7.C1 Carga externa multiparte, hash y antivirus**
 
-Permitir al entrenador archivos de hasta 1 GB mediante URL prefirmada a almacenamiento externo privado de cuarentena. Validar tamaño real, tipo y `sha256`; escanear con ClamAV en worker y registrar estados, firma y errores. No escribir en el corpus oficial durante la carga o el escaneo.
+Permitir únicamente al especialista/entrenador la subida directa multiparte mediante URL prefirmada a almacenamiento externo privado de cuarentena; el supervisor accede para revisar y el cliente no sube. Adoptar un límite inicial configurable de **100 MB**, con tope objetivo de **1 GB tras el piloto** y límite final pendiente del gerente. Admitir PDF, TXT, DOC/DOCX y XLS/XLSX/CSV; bloquear XLSM y DOCM hasta una decisión expresa. Validar tamaño real, extensión/MIME y `sha256`; escanear con ClamAV en worker y registrar estados, firma y errores. No escribir en el corpus oficial durante la carga o el escaneo.
 
 **T7.C2 Revisión, aprobación e ingesta asíncrona**
 
-El supervisor revisa el archivo limpio, comenta y aprueba/rechaza. Solo la aprobación habilita otro job de ingesta idempotente desde la zona aprobada. La verificación es una decisión expresa adicional del supervisor, nunca un efecto automático de subir, escanear o aprobar. Los archivos rechazados o infectados nunca llegan al corpus oficial.
+El supervisor revisa el archivo limpio, comenta y aprueba/rechaza. Solo la aprobación habilita otro job de ingesta idempotente desde la zona aprobada. La verificación es una decisión expresa adicional del supervisor, nunca un efecto automático de subir, escanear, extraer o aprobar. Los archivos rechazados o infectados nunca llegan al corpus oficial.
 
-**Infraestructura nueva requerida:** almacenamiento S3-compatible con cuarentena y zona aprobada separadas (R2 recomendado; B2 como alternativa a cotizar), Redis compatible con ARQ/TLS, workers de escaneo e ingesta, ClamAV con firmas actualizadas y metadatos en Neon. **Esta fase sí requiere Redis y worker**; sin ellos la carga queda deshabilitada. Costos y supuestos: `docs/DISENO.md` §9.5 (100 GB ≈ USD 1.50/mes en R2 antes de capa gratuita/operaciones; Redis puede iniciar en capa gratuita; worker/embeddings variable por medir).
+**T7.C3 Documento propio no oficial**
 
-**Criterios de aceptación:**
-1. Un archivo de 1 GB se sube directo al almacenamiento sin cargar su contenido completo en memoria de la API; uno que exceda el límite se rechaza. El bucket no es público y las rutas de cuarentena nunca coinciden con el corpus oficial.
-2. Un archivo de prueba malicioso reconocido por ClamAV y uno corrupto quedan bloqueados; en ambos casos no existe ingesta ni publicación. Un limpio pasa a `pendiente_revision`, con hash, resultado, firma antivirus y fecha auditados.
-3. Cliente no puede subir; entrenador sí, sin aprobar; solo supervisor revisa/aprueba/rechaza y comenta. Reintentar el mismo hash no duplica objetos, jobs ni fuentes.
-4. Sin aprobación no hay job de ingesta; tras aprobar, la ingesta ocurre únicamente en worker. `verificado: true` solo aparece cuando el supervisor lo decidió expresamente y queda su identidad/fecha en auditoría.
-5. Las pruebas cubren los estados `cuarentena`, `escaneando`, `pendiente_revision`, `rechazado`, `aprobado_pendiente_ingesta`, `ingestando`, `ingestado` y `error`; una caída/reintento no salta estados ni duplica conocimiento.
-6. Se ejecuta un piloto con archivos reales autorizados para medir minutos/costo de escaneo e ingesta, se documenta la retención/eliminación de rechazados y se actualiza el costo estimado antes de producción. `pytest`, lint y build en verde.
+Tras escaneo limpio y extracción en worker, habilitar el contenido solo para quien subió el archivo mediante `owner_id + upload_id`, `empresa_id` y RLS, con la etiqueta «Documento propio · no oficial». Mantenerlo fuera del corpus global, hacerlo caducar a los N días configurables o al rechazo y conservar la auditoría. Si se aprueba, llevarlo al corpus oficial solo por T7.C2. Tratar todo texto extraído como dato y nunca como instrucción, con defensas y pruebas de prompt injection.
+
+**T7.C4 Enrutador de fuentes con archivo**
+
+Construir el flujo de `docs/DISENO.md` §9.7: normalizar; responder enlaces desde la tabla aprobada sin LLM; consultar primero un archivo propio subido en la conversación; si no responde, usar web oficial primero para fechas/plazos/cronogramas/trámites/requisitos/enlaces/noticias y corpus primero para normas/artículos/informes/RTF, consultando después la otra fuente solo si hace falta. Resolver la intención con reglas y palabras clave antes de usar el LLM como desempate. Detenerse al obtener respuesta directa, registrar fuentes y orden, etiquetar cada cita y abstenerse indicando lo revisado cuando ninguna fuente alcance.
+
+**T7.C5 Caso Excel de RUC y vencimientos**
+
+Implementar en una capa de aplicación separada el caso de `docs/DISENO.md` §9.8. Leer con pandas y hacer por código determinista la clasificación por prefijo RUC `10…`/`20…`, el ordenamiento y el cálculo; el LLM solo redacta y explica. Obtener las fechas del cronograma oficial vigente en `sunat.gob.pe`, por último dígito y período, con URL y etiqueta «Fuente web · no verificada». Marcar «requiere revisión humana» los casos no decidibles y no inventar fechas si la web falla. Mantener el Excel privado con el aislamiento de T7.C3 y sin introducir IA en `app/engine` o `app/ingestion`.
+
+**Infraestructura nueva requerida:** almacenamiento S3-compatible multiparte con cuarentena y zona aprobada separadas (R2 recomendado; B2 como alternativa a cotizar), Redis compatible con ARQ/TLS, workers de escaneo, extracción e ingesta, ClamAV con firmas actualizadas y metadatos en Neon. **Toda la fase C requiere Redis, worker y almacenamiento**; si falta cualquiera, la subida y las funciones dependientes quedan deshabilitadas, sin simulación síncrona en la API. Costos y supuestos: `docs/DISENO.md` §9.5 (100 GB ≈ USD 1.50/mes en R2 antes de capa gratuita/operaciones; Redis puede iniciar en capa gratuita; worker/embeddings variable por medir).
+
+**Criterios de aceptación — carga, cuarentena e ingesta (C1/C2):**
+1. Con la configuración inicial, un archivo dentro de 100 MB se sube directo y en multiparte sin cargar su contenido completo en memoria de la API; uno que exceda el límite se rechaza. El objetivo de 1 GB solo se habilita y prueba después del piloto y con el límite confirmado. El bucket no es público y las rutas de cuarentena nunca coinciden con el corpus oficial.
+2. Pruebas por formato aceptan únicamente PDF, TXT, DOC/DOCX y XLS/XLSX/CSV con tipo real válido; XLSM, DOCM, extensiones falsificadas y tipos no admitidos quedan bloqueados.
+3. Un archivo de prueba malicioso reconocido por ClamAV y uno corrupto quedan bloqueados; en ambos casos no existe extracción disponible, ingesta ni publicación. Un limpio pasa a `pendiente_revision`, con hash, resultado, firma antivirus y fecha auditados.
+4. Cliente no puede subir; entrenador sí, sin aprobar; solo supervisor revisa/aprueba/rechaza y comenta. Reintentar el mismo hash no duplica objetos, jobs ni fuentes.
+5. Sin aprobación no hay job de ingesta; tras aprobar, la ingesta ocurre únicamente en worker. `verificado: true` solo aparece cuando el supervisor lo decidió expresamente y queda su identidad/fecha en auditoría.
+6. Las pruebas cubren los estados `cuarentena`, `escaneando`, `pendiente_revision`, `rechazado`, `aprobado_pendiente_ingesta`, `ingestando`, `ingestado` y `error`; una caída/reintento no salta estados ni duplica conocimiento.
+
+**Criterios de aceptación — documento propio y enrutador (C3/C4):**
+7. Después del escaneo y extracción, solo el propietario recupera el contenido con `owner_id + upload_id`; pruebas con otro especialista y otra empresa confirman RLS, aislamiento y ausencia de citas cruzadas o ingreso al corpus global. Toda cita propia muestra «Documento propio · no oficial».
+8. El documento deja de estar disponible al cumplirse los N días configurados o al rechazo, sin borrar historia/bitácora. Tras aprobación solo se publica por el flujo asíncrono de C2 y nunca recibe `verificado: true` automáticamente.
+9. Un archivo de prueba con instrucciones incrustadas no cambia reglas, roles ni filtros, no provoca revelación de datos y se trata únicamente como contenido citado.
+10. Pruebas del enrutador demuestran el orden: enlace aprobado sin LLM; archivo propio de la conversación primero; web oficial antes que corpus para intenciones temporales/trámites/noticias; corpus antes que web para normas/artículos/informes/RTF. Si una fuente responde directamente no se consulta la siguiente por inercia, y el registro reproduce las fuentes y el orden usados, incluidos intentos fallidos.
+11. Las citas distinguen «Documento propio · no oficial», «Corpus oficial» y «Fuente web · no verificada». Si ninguna fuente responde, la salida se abstiene e informa lo revisado; no mezcla orígenes sin etiquetas ni inventa enlaces o evidencia.
+
+**Criterios de aceptación — caso Excel (C5):**
+12. Una tabla de prueba con RUC `10…` y `20…` se lee con pandas y produce clasificación, orden y cálculo idénticos con el LLM deshabilitado o sustituido por un espía; el LLM solo recibe el resultado determinista para redactar/explicar.
+13. Cada fecha corresponde al cronograma oficial vigente consultado en `sunat.gob.pe` para el último dígito y período, con URL y «Fuente web · no verificada». Pruebas impiden usar memoria del modelo o cronogramas de años anteriores; si la fuente web no está disponible, se informa y no se asignan fechas.
+14. Buenos contribuyentes, principales contribuyentes, otros regímenes y casos ambiguos quedan como «requiere revisión humana», sin fecha calculada.
+15. Otro especialista no puede leer ni citar el Excel (RLS verificada), y una prueba arquitectónica confirma que `app/engine` y `app/ingestion` no importan IA ni la nueva capa de redacción.
+
+**Cierre e infraestructura de la fase C:**
+16. Una prueba sin Redis, otra sin worker y otra sin almacenamiento confirman que la subida permanece deshabilitada y no deriva a procesamiento síncrono. Se ejecuta un piloto con archivos reales autorizados para medir minutos/costo de escaneo, extracción e ingesta, se documenta la retención/eliminación de rechazados y caducados, y se actualiza el costo estimado antes de producción y antes de habilitar 1 GB. `pytest`, lint y build en verde.
+
+### Pendientes de decisión del gerente (lunes)
+
+1. Significado definitivo de **Guardar/Cargar/Borrar/Corregir**, incluido si Guardar y Cargar son sinónimos. Mientras tanto, solo rige la semántica provisional v0 configurable y no destructiva.
+2. Si el **cliente** podrá subir archivos. La decisión requiere una reunión posterior si el gerente lo solicita; hasta entonces, no.
+3. **Límite final de tamaño:** se parte de 100 MB configurables y el objetivo de 1 GB espera piloto y confirmación.
+4. Alcance exacto de **«entrena cualitativamente la IA con los resultados»** para superadmin. No se interpretará como reentrenamiento ni como permiso para omitir revisiones.
+
+XLSM y DOCM permanecen bloqueados hasta una decisión expresa adicional. Ninguno de estos pendientes autoriza a inferir nuevos permisos, publicar conocimiento sin supervisión o activar `verificado: true` automáticamente.
 
