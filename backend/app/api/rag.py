@@ -90,6 +90,7 @@ async def _auditar_consulta(
         int(fragmento["chunk_id"])
         for fragmento in resultado["fragmentos_usados"]
     ]
+    normalizacion = resultado.get("normalizacion") or {}
     host = request.client.host if request.client else None
     try:
         ip = str(ipaddress.ip_address(host)) if host else None
@@ -150,6 +151,20 @@ async def _auditar_consulta(
                             "motivo_modo": resultado["motivo_modo"],
                             "conflicto": resultado["conflicto"],
                             "chunk_ids": chunk_ids,
+                            "normalizacion": {
+                                "cambio": normalizacion.get("cambio", False),
+                                "confianza": normalizacion.get(
+                                    "confianza", "alta"
+                                ),
+                                "requiere_confirmacion": normalizacion.get(
+                                    "requiere_confirmacion", False
+                                ),
+                                # Solo términos desconocidos, sin el texto de
+                                # la consulta, para revisión supervisada.
+                                "candidatas": normalizacion.get(
+                                    "candidatas", []
+                                ),
+                            },
                         }
                     ),
                     "ip": ip,

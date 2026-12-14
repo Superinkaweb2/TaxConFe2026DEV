@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:marcadores": "node --test src/lib/marcadores.test.mts"
   },
   "dependencies": {
     "@auth0/auth0-react": "^2.31.0",

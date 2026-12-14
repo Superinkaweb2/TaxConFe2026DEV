@@ -35,6 +35,17 @@ export type FragmentoUsado = {
   score: number;
 };
 
+export type NormalizacionConsulta = {
+  texto_entendido: string;
+  mostrar_entendimiento: boolean;
+  confianza: "alta" | "baja" | string;
+  cambio: boolean;
+  requiere_confirmacion: boolean;
+  sugerencia: string | null;
+  no_reconocidas: string[];
+  candidatas: string[];
+};
+
 export type RespuestaAsistente = {
   respuesta: string;
   citas: CitaAsistente[];
@@ -44,6 +55,7 @@ export type RespuestaAsistente = {
   modo: ModoAsistente;
   motivo_modo: string | null;
   fragmentos_usados: FragmentoUsado[];
+  normalizacion?: NormalizacionConsulta | null;
 };
 
 export type FuenteCorpus = {
@@ -79,6 +91,10 @@ export const MOTIVO_ABSTENCION_TEXTO: Record<string, string> = {
     "No se pudo obtener el cronograma oficial vigente; no se inventaron fechas.",
   PERIODO_NO_COINCIDE:
     "La fuente oficial muestra otro período; no se usaron esas fechas.",
+  CONFIRMACION_REQUERIDA:
+    "La consulta necesita confirmación antes de aplicar una corrección.",
+  CONSULTA_NO_ENTENDIDA:
+    "No se reconoció la consulta; no se inventó ninguna equivalencia.",
 };
 
 export const MOTIVO_MODO_TEXTO: Record<string, string> = {

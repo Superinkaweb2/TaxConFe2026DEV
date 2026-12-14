@@ -34,6 +34,7 @@ from app.rag.discover import (
     tokens_relevantes,
 )
 from app.rag.ingest import chunks_fallback
+from app.rag.normalizador import sinonimos_enlace
 from app.rag.retrieve import Fragmento, Recuperacion, _seleccionar_para_contexto
 from app.rag.validate import normalizar
 from scripts.importar_fuentes import ErrorContenido, extraer_texto_pdf, procesar_respuesta
@@ -265,8 +266,8 @@ TIEMPO_MAXIMO_DESCUBRIMIENTO = 12.0
 
 _PALABRAS_ENLACE = {
     "enlace", "enlaces", "link", "links", "url", "urls",
-    "hipervinculo", "hipervinculos",
-}
+    "hipervinculo", "hipervinculos", "pagina", "paginas", "web", "webs",
+} | set(sinonimos_enlace())
 _FRASES_ENLACE = (
     "pagina web", "pagina oficial", "sitio web", "sitio oficial",
     "seccion del sitio", "seccion de la pagina", "seccion oficial",

@@ -25,6 +25,11 @@ import {
   textoMotivoModo,
 } from "@/lib/asistente";
 import { clearToken, getToken } from "@/lib/auth";
+import {
+  citasDisponibles,
+  numeroDeFragmento,
+  segmentosConMarcadores,
+} from "@/lib/marcadores";
 
 type Empresa = {
   id: string;
@@ -151,8 +156,14 @@ function CitaCard({ cita }: { cita: CitaAsistente }) {
   const nivelClase =
     NIVEL_CLASS[cita.nivel] ?? "border-zinc-200 bg-zinc-100 text-zinc-700";
   const esWeb = cita.origen === "web";
+  const numeroFragmento = numeroDeFragmento(cita.fragmento_id);
   return (
-    <li className="rounded-xl border border-zinc-200 bg-white p-4">
+    <li
+      id={
+        numeroFragmento !== null ? `cita-F${numeroFragmento}` : undefined
+      }
+      className="rounded-xl border border-zinc-200 bg-white p-4"
+    >
       <div className="flex flex-wrap items-center gap-2">
         <span
           className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${nivelClase}`}
@@ -218,14 +229,37 @@ function FragmentoResumen({ fragmento }: { fragmento: FragmentoUsado }) {
   );
 }
 
-function RespuestaCard({ respuesta }: { respuesta: RespuestaAsistente }) {
+function RespuestaCard({
+  respuesta,
+  onConfirmarConsulta,
+  consultando = false,
+}: {
+  respuesta: RespuestaAsistente;
+  onConfirmarConsulta?: (texto: string) => void;
+  consultando?: boolean;
+}) {
+  const citasRef = useRef<HTMLDetailsElement | null>(null);
   const citas = Array.isArray(respuesta.citas) ? respuesta.citas : [];
   const fragmentos = Array.isArray(respuesta.fragmentos_usados)
     ? respuesta.fragmentos_usados
     : [];
+  const normalizacion = respuesta.normalizacion;
+  const mostrarEntendimiento =
+    normalizacion?.mostrar_entendimiento === true;
+  const disponibles = citasDisponibles(citas);
+  const segmentos = segmentosConMarcadores(
+    respuesta.respuesta,
+    disponibles,
+  );
   const motivoModo =
     textoMotivoModo(respuesta.motivo_modo) ||
     "No se pudo validar una redacción; se muestran fragmentos literales de las fuentes.";
+
+  function abrirCita(numero: number) {
+    if (citasRef.current) citasRef.current.open = true;
+    const destino = document.getElementById(`cita-F${numero}`);
+    destino?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
 
   return (
     <article
@@ -244,9 +278,71 @@ function RespuestaCard({ respuesta }: { respuesta: RespuestaAsistente }) {
         ) : null}
       </div>
 
-      <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-zinc-800">
-        {respuesta.respuesta}
-      </p>
+      <div className="mt-3 whitespace-pre-wrap text-sm leading-6 text-zinc-800">
+        {segmentos.map((segmento, indice) =>
+          segmento.tipo === "texto" ? (
+            <span key={`texto-${indice}`}>{segmento.texto}</span>
+          ) : (
+            <button
+              key={`marcador-${segmento.numero}-${indice}`}
+              type="button"
+              data-testid={`marcador-${segmento.etiqueta}`}
+              onClick={() => abrirCita(segmento.numero)}
+              aria-label={`Ver cita ${segmento.etiqueta}`}
+              className="mx-0.5 inline rounded border border-sky-200 bg-sky-50 px-1 py-0 align-baseline text-xs font-semibold text-sky-800 hover:bg-sky-100"
+            >
+              [{segmento.etiqueta}]
+            </button>
+          ),
+        )}
+      </div>
+
+      {mostrarEntendimiento && normalizacion ? (
+        <div
+          data-testid="entendimiento"
+          className="mt-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900"
+        >
+          <p>
+            <span className="font-semibold">
+              Entendí tu consulta como:
+            </span>{" "}
+            «{normalizacion.texto_entendido}»
+            {normalizacion.confianza === "baja" ? (
+              <span className="ml-2 inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
+                Confianza baja
+              </span>
+            ) : null}
+          </p>
+          {normalizacion.requiere_confirmacion ? (
+            <div data-testid="confirmacion-normalizacion" className="mt-2">
+              {normalizacion.sugerencia ? (
+                <>
+                  <p>¿Quisiste decir «{normalizacion.sugerencia}»?</p>
+                  {onConfirmarConsulta ? (
+                    <button
+                      type="button"
+                      data-testid="confirmar-sugerencia"
+                      disabled={consultando}
+                      onClick={() =>
+                        onConfirmarConsulta(normalizacion.sugerencia ?? "")
+                      }
+                      className="mt-2 rounded-lg bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      Sí, consultar así
+                    </button>
+                  ) : null}
+                </>
+              ) : (
+                <p>
+                  No se reconoció «
+                  {(normalizacion.no_reconocidas ?? []).join(", ")}».
+                  Reformula la consulta con otras palabras.
+                </p>
+              )}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {respuesta.abstencion ? (
         <div
@@ -289,6 +385,7 @@ function RespuestaCard({ respuesta }: { respuesta: RespuestaAsistente }) {
       {citas.length > 0 ? (
         <details
           open
+          ref={citasRef}
           data-testid="citas"
           className="mt-4 rounded-xl border border-zinc-200 bg-zinc-50"
         >
@@ -888,6 +985,8 @@ function AsistentePanel() {
                 <RespuestaCard
                   key={mensaje.id}
                   respuesta={mensaje.respuesta}
+                  onConfirmarConsulta={(texto) => void consultar(texto)}
+                  consultando={enviando}
                 />
               );
             }

@@ -18,6 +18,7 @@ from app.rag.providers.base import (
     ProveedorRespuestaInvalidaError,
     ProveedorTimeoutError,
 )
+from app.rag.normalizador import Normalizacion, normalizar_consulta
 from app.rag.retrieve import (
     Fragmento,
     NIVEL_ETIQUETAS,
@@ -62,6 +63,12 @@ def _abstencion(motivo: str) -> dict:
         ),
         "PERIODO_NO_COINCIDE": (
             "La fuente oficial muestra otro período; no se usaron esas fechas."
+        ),
+        "CONFIRMACION_REQUERIDA": (
+            "La consulta necesita confirmación antes de aplicar una corrección."
+        ),
+        "CONSULTA_NO_ENTENDIDA": (
+            "No se reconoció la consulta; no se inventó ninguna equivalencia."
         ),
     }
     return {
@@ -361,6 +368,34 @@ async def _responder_con_fragmentos(
     return _extractivo(fragmentos, "VALIDACION_FALLIDA", conflicto)
 
 
+def _respuesta_confirmacion(normalizacion: Normalizacion) -> dict:
+    """Pide confirmación visible antes de adoptar una corrección dudosa."""
+    if normalizacion.sugerencia:
+        motivo = "CONFIRMACION_REQUERIDA"
+        respuesta = (
+            f"¿Quisiste decir «{normalizacion.sugerencia}»? Confirma la "
+            "corrección para consultar; no se aplicó automáticamente."
+        )
+    else:
+        motivo = "CONSULTA_NO_ENTENDIDA"
+        palabras = ", ".join(normalizacion.no_reconocidas)
+        respuesta = (
+            f"No se entendió «{palabras}». Reformula la consulta con otras "
+            "palabras; no se inventó ninguna equivalencia."
+        )
+    return {
+        "respuesta": respuesta,
+        "citas": [],
+        "conflicto": False,
+        "abstencion": True,
+        "motivo_abstencion": motivo,
+        "modo": "abstencion",
+        "motivo_modo": motivo,
+        "fragmentos_usados": [],
+        "normalizacion": normalizacion.como_dict(),
+    }
+
+
 async def responder(
     pregunta: str,
     fecha_referencia: date | None = None,
@@ -368,7 +403,30 @@ async def responder(
     engine: AsyncEngine | None = None,
     min_similarity: float | None = None,
 ) -> dict:
-    """Consulta corpus y web en paralelo para toda pregunta y valida las citas."""
+    """Normaliza la consulta, consulta fuentes en paralelo y valida las citas."""
+    normalizacion = normalizar_consulta(pregunta)
+    if normalizacion.requiere_confirmacion:
+        # Baja confianza: no se recupera ni se adopta el cambio sin confirmar.
+        return _respuesta_confirmacion(normalizacion)
+    resultado = await _responder_normalizado(
+        normalizacion.texto,
+        fecha_referencia,
+        proveedores,
+        engine,
+        min_similarity,
+    )
+    resultado["normalizacion"] = normalizacion.como_dict()
+    return resultado
+
+
+async def _responder_normalizado(
+    pregunta: str,
+    fecha_referencia: date | None = None,
+    proveedores: ProveedoresRAG | None = None,
+    engine: AsyncEngine | None = None,
+    min_similarity: float | None = None,
+) -> dict:
+    """Flujo RAG con el texto ya normalizado; no vuelve a normalizar."""
     fecha = fecha_referencia or date.today()
     proveedores = proveedores or ProveedoresRAG(
         crear_llm_provider(), crear_embedding_provider()

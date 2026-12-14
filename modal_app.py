@@ -69,6 +69,10 @@ imagen_api = (
         str(CORPUS_LOCAL / "sitios_permitidos.yaml"),
         remote_path=f"{CORPUS_REMOTO}/sitios_permitidos.yaml",
     )
+    .add_local_file(
+        str(CORPUS_LOCAL / "normalizacion.yaml"),
+        remote_path=f"{CORPUS_REMOTO}/normalizacion.yaml",
+    )
 )
 
 # Imagen GPU: Ollama + modelos baked en build (sin endpoint web público).

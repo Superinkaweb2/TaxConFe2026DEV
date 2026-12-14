@@ -100,6 +100,10 @@ class Settings(BaseSettings):
     rag_min_similarity: float = 0.55
     rag_incluir_prueba: bool = True
 
+    # Normalización acotada de consultas (sin IA). Solo se compara contra el
+    # vocabulario tributario cerrado y con un umbral alto.
+    normalizacion_umbral_similitud: float = 0.86
+
     # Solo para verificación manual de la UI con LLM_PROVIDER=fake.
     fake_llm_guion_file: str = ""
     fake_llm_delay_seconds: float = 0.0

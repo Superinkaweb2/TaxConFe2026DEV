@@ -5,6 +5,7 @@ from datetime import date
 from uuid import UUID
 
 import httpx
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -15,7 +16,7 @@ from app.core.db import rag_engine
 from app.main import app
 from app.rag.providers.base import ProveedorNoDisponibleError
 from app.rag.providers.fake import FakeEmbeddingProvider, FakeLLMProvider
-from app.rag.retrieve import recuperar
+from app.rag.retrieve import Recuperacion, recuperar
 from app.rag.service import ProveedoresRAG
 from app.tests.rag_fixtures import asegurar_corpus_prueba
 from scripts.seed import SEED_PASSWORD_DEFAULT, seed
@@ -24,7 +25,12 @@ EMPRESA_A = UUID("00000000-0000-4000-8000-000000000001")
 EMPRESA_B = UUID("00000000-0000-4000-8000-000000000002")
 PREGUNTA = "¿Cómo se acredita la exhibición imaginaria con una ficha verde de prueba?"
 PREGUNTA_SIN_EVIDENCIA = "xilófono cuántico doméstico sin relación con el corpus"
-MODELOS = ("fake-chat-ok", "fake-chat-abst", "fake-chat-down")
+MODELOS = (
+    "fake-chat-ok",
+    "fake-chat-abst",
+    "fake-chat-down",
+    "fake-chat-enlace",
+)
 
 
 def _headers(token: str) -> dict[str, str]:
@@ -269,6 +275,102 @@ def test_chat_api_rbac_auditoria_abstencion_y_modelo_caido() -> None:
                 )
                 assert cliente_fuentes.status_code == 403
                 assert (await client.get("/corpus/fuentes")).status_code == 401
+        finally:
+            app.dependency_overrides.clear()
+            await _limpiar(owner)
+            await owner.dispose()
+            await rag_engine.dispose()
+            await app_engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_chat_api_audita_modo_enlace_con_normalizacion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def run() -> None:
+        await seed()
+        monkeypatch.setattr(settings, "web_retrieval_enabled", True)
+
+        async def sin_corpus(*_args, **_kwargs):
+            return Recuperacion([])
+
+        async def no_red(*_args, **_kwargs):
+            raise AssertionError("El enlace sembrado no debe consultar la red")
+
+        monkeypatch.setattr("app.rag.service.recuperar", sin_corpus)
+        monkeypatch.setattr("app.rag.web.obtener_secciones", no_red)
+        monkeypatch.setattr("app.rag.web._resultados_gobpe", no_red)
+        monkeypatch.setattr("app.rag.web._resultados_bing", no_red)
+
+        llm = FakeLLMProvider(model="fake-chat-enlace")
+        app.dependency_overrides[get_rag_providers] = lambda: ProveedoresRAG(
+            llm, FakeEmbeddingProvider()
+        )
+        owner = create_async_engine(settings.database_url_owner)
+        await _limpiar(owner)
+        try:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as client:
+                revisor = await _login(client, "revisor@example.test")
+                respuesta = await client.post(
+                    f"/empresas/{EMPRESA_A}/chat",
+                    json={
+                        "pregunta": "dame el lonk de contacto de SUNAT",
+                        "fecha_referencia": "2026-12-14",
+                    },
+                    headers=_headers(revisor),
+                )
+                assert respuesta.status_code == 200, respuesta.text
+                data = respuesta.json()
+                assert data["modo"] == "enlace"
+                assert data["abstencion"] is False
+                assert llm.call_count == 0
+                assert (
+                    data["normalizacion"]["texto_entendido"]
+                    == "dame el link de contacto de SUNAT"
+                )
+                assert data["normalizacion"]["cambio"] is True
+
+                async with owner.connect() as conn:
+                    fila = (
+                        (
+                            await conn.execute(
+                                text(
+                                    """
+                                    SELECT modo, respuesta->'normalizacion' AS normalizacion
+                                    FROM consulta_ia
+                                    WHERE modelo = 'fake-chat-enlace'
+                                    """
+                                )
+                            )
+                        )
+                        .mappings()
+                        .one()
+                    )
+                    assert fila["modo"] == "enlace"
+                    assert fila["normalizacion"]["cambio"] is True
+                    bitacora = (
+                        (
+                            await conn.execute(
+                                text(
+                                    """
+                                    SELECT despues->'normalizacion' AS normalizacion
+                                    FROM bitacora
+                                    WHERE accion = 'ia_consulta' AND entidad_id IN (
+                                        SELECT id::text FROM consulta_ia
+                                        WHERE modelo = 'fake-chat-enlace'
+                                    )
+                                    """
+                                )
+                            )
+                        )
+                        .mappings()
+                        .one()
+                    )
+                    assert bitacora["normalizacion"]["confianza"] == "alta"
         finally:
             app.dependency_overrides.clear()
             await _limpiar(owner)
