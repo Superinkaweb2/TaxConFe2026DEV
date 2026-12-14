@@ -384,5 +384,5 @@ def normalizar_consulta(pregunta: str) -> Normalizacion:
         sugerencia=texto_sugerido if sugerencias else None,
         no_reconocidas=tuple(no_reconocidas),
         candidatas=tuple(candidatas),
-        mostrar_entendimiento=cambio or requiere_confirmacion,
+        mostrar_entendimiento=cambio or (requiere_confirmacion and bool(sugerencias)),
     )

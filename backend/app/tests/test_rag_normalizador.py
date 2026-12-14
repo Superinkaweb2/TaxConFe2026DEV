@@ -80,7 +80,17 @@ def test_palabra_irreconocible_no_inventa_equivalencia() -> None:
     assert resultado.confianza == "baja"
     assert resultado.no_reconocidas == ("stribytps",)
     assert resultado.candidatas == ("stribytps",)
-    assert resultado.mostrar_entendimiento is True
+    assert resultado.mostrar_entendimiento is False
+
+
+def test_texto_sin_cambios_no_muestra_entendimiento_aunque_haya_desconocidas() -> None:
+    resultado = normalizar_consulta("Dime los stribytps")
+
+    assert resultado.texto == resultado.original
+    assert resultado.cambio is False
+    assert resultado.requiere_confirmacion is True
+    assert resultado.sugerencia is None
+    assert resultado.mostrar_entendimiento is False
 
 
 def test_candidatas_se_registran_sin_el_texto_completo(

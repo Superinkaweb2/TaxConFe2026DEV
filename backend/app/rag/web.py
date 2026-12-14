@@ -34,6 +34,7 @@ from app.rag.discover import (
     tokens_relevantes,
 )
 from app.rag.ingest import chunks_fallback
+from app.rag.limpieza import limpiar_fragmento_web
 from app.rag.normalizador import sinonimos_enlace
 from app.rag.retrieve import Fragmento, Recuperacion, _seleccionar_para_contexto
 from app.rag.validate import normalizar
@@ -925,14 +926,18 @@ async def _descargar(url: str, titulo: str) -> str:
 def _fragmentos_pagina(
     *, url: str, titulo: str, texto: str, pregunta: str, inicio_id: int
 ) -> list[Fragmento]:
-    if not texto.strip():
+    texto_limpio = limpiar_fragmento_web(texto)
+    if not texto_limpio:
         return []
     fuente_id = uuid5(NAMESPACE_URL, url)
     fragmentos: list[Fragmento] = []
-    for indice, chunk in enumerate(chunks_fallback(texto), inicio_id):
+    for chunk in chunks_fallback(texto_limpio):
+        texto_chunk = limpiar_fragmento_web(chunk.texto)
+        if not texto_chunk:
+            continue
         fragmentos.append(
             Fragmento(
-                id=indice,
+                id=inicio_id + len(fragmentos),
                 fragmento_id="",
                 fuente_id=fuente_id,
                 nivel=2,
@@ -941,14 +946,14 @@ def _fragmentos_pagina(
                 numero=None,
                 sigla=None,
                 referencia=chunk.referencia,
-                texto=chunk.texto,
+                texto=texto_chunk,
                 url_oficial=url,
                 es_prueba=False,
                 tema=None,
                 postura=None,
                 vigente_desde=None,
                 vigente_hasta=None,
-                score=_puntuar(pregunta, chunk.texto),
+                score=_puntuar(pregunta, texto_chunk),
                 similitud=None,
                 coincidencia_lexica=True,
                 origen="web",

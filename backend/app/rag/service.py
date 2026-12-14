@@ -9,6 +9,7 @@ from uuid import NAMESPACE_URL, uuid5
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.core.config import settings
+from app.rag.limpieza import empieza_con_boilerplate, limpiar_fragmento_web
 from app.rag.prompts import RESPUESTA_SCHEMA, construir_prompt
 from app.rag.providers import crear_embedding_provider, crear_llm_provider
 from app.rag.providers.base import (
@@ -284,6 +285,21 @@ def _contiene_tabla_de_anios_anteriores(
     return es_tabla_fechas and max(anios) < fecha.year
 
 
+def _limpiar_corpus_para_contexto(
+    fragmentos: list[Fragmento],
+) -> list[Fragmento]:
+    """Limpia solo en memoria los fragmentos antiguos con navegación inicial."""
+    limpios: list[Fragmento] = []
+    for fragmento in fragmentos:
+        if fragmento.origen == "web" or not empieza_con_boilerplate(fragmento.texto):
+            limpios.append(fragmento)
+            continue
+        texto = limpiar_fragmento_web(fragmento.texto)
+        if texto:
+            limpios.append(replace(fragmento, texto=texto))
+    return limpios
+
+
 def _combinar_recuperaciones(
     corpus: Recuperacion,
     web: Recuperacion | None,
@@ -292,7 +308,7 @@ def _combinar_recuperaciones(
 ) -> tuple[Recuperacion, bool]:
     """Combina hasta ocho fragmentos y reasigna F1..F8 sin colisiones."""
     temporal = es_pregunta_temporal(pregunta)
-    locales = corpus.fragmentos
+    locales = _limpiar_corpus_para_contexto(corpus.fragmentos)
     if temporal:
         locales = [
             fragmento

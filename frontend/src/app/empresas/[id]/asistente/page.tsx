@@ -245,7 +245,10 @@ function RespuestaCard({
     : [];
   const normalizacion = respuesta.normalizacion;
   const mostrarEntendimiento =
-    normalizacion?.mostrar_entendimiento === true;
+    normalizacion?.mostrar_entendimiento === true &&
+    (normalizacion.cambio === true ||
+      (normalizacion.requiere_confirmacion === true &&
+        Boolean(normalizacion.sugerencia)));
   const disponibles = citasDisponibles(citas);
   const segmentos = segmentosConMarcadores(
     respuesta.respuesta,
