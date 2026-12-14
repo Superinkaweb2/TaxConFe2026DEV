@@ -59,6 +59,12 @@ cd frontend && npm run dev                    # web local
 backend\scripts\ingestar_neon.bat
 ```
 
+## Repositorios (dos remotes)
+- **origin** = cuenta del desarrollador (`enriquedlg005dev-ops/tax-con-fe`), conectado a Vercel: cada push a `master` redespliega el frontend.
+- **empresa** = repositorio del gerente (`Superinkaweb2/TaxConFe2026DEV`), copia del proyecto en la rama `main`.
+- Actualización de ambos: `backend\scripts\subir_todo.bat` (equivale a `git push origin master` y `git push empresa master:main`).
+- Modal, Neon y Auth0 **no dependen del repositorio**: un push no los actualiza. Modal se despliega a mano (`modal deploy`), Neon conserva su BD y Auth0 su configuración.
+
 ## Convenciones
 - Nombres de tablas y dominio en español (`empresa`, `comprobante`, `alerta`); código técnico en inglés.
 - Comentarios y textos de la interfaz en español.

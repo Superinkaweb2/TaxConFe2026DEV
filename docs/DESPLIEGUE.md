@@ -22,6 +22,20 @@ Guía para la demo gratuita/mínimo costo de **Tax con Fe**. Usa solo datos fict
 - **Auth0:** plan gratuito.
 - **Recomendación:** no ejecutes `modal deploy` repetidamente; no hagas pruebas en bucle; apaga/borra el despliegue Modal si no se usa.
 
+## 0) Dos repositorios (remotes)
+El proyecto se publica en dos remotes de GitHub:
+- **origin** = cuenta del desarrollador (`enriquedlg005dev-ops/tax-con-fe`), conectado a **Vercel**: cada push a `master` redespliega el frontend.
+- **empresa** = repositorio del gerente (`Superinkaweb2/TaxConFe2026DEV`), copia del proyecto en la rama `main`.
+
+Comandos de actualización (desde la raíz del repo):
+```bat
+git push origin master
+git push empresa master:main
+```
+O bien, en un solo paso con pausa final: `backend\scripts\subir_todo.bat`.
+
+**Modal, Neon y Auth0 no dependen del repositorio.** Un `git push` no actualiza la API de Modal, ni la base de datos de Neon, ni la configuración de Auth0: Modal se despliega manualmente (`modal deploy`), Neon conserva sus datos y Auth0 su configuración.
+
 ## 1) Variables por servicio
 
 ### A. Modal secret `chullpi-env` (API + migrar + clase Llm)
