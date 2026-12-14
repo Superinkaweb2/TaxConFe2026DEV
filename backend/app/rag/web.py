@@ -957,22 +957,46 @@ def _fragmentos_pagina(
     return fragmentos
 
 
-async def recuperar_web(
+async def resolver_directo_web(
     pregunta: str,
     fecha_referencia: date,
-    maximo_paginas: int = MAX_PAGINAS,
-) -> Recuperacion:
-    """Crawl web efímero acotado; no escribe DB ni marca verificación."""
-    if not settings.web_retrieval_enabled:
-        return Recuperacion([], motivo_abstencion="SIN_FRAGMENTOS")
+) -> Recuperacion | None:
+    """Resuelve enlaces y cronogramas sin embeddings ni LLM.
 
-    # Respuestas deterministas (sin LLM) para enlaces y cronograma vigente.
+    Devuelve ``None`` cuando la consulta no es de enlace ni de cronograma. Si
+    la intención existe pero no hay coincidencia clara, devuelve la
+    recuperación con ``respuesta_directa`` y abstención para que el servicio
+    decida si sigue el flujo normal.
+    """
+    if not settings.web_retrieval_enabled:
+        return None
     if es_consulta_cronograma_directa(pregunta):
         return _recuperacion_cronograma(
             await responder_cronograma(pregunta, fecha_referencia)
         )
     if es_solicitud_enlace(pregunta) is not None:
         return _recuperacion_enlace(await resolver_enlace(pregunta))
+    return None
+
+
+async def recuperar_web(
+    pregunta: str,
+    fecha_referencia: date,
+    maximo_paginas: int = MAX_PAGINAS,
+    permitir_respuesta_directa: bool = True,
+) -> Recuperacion:
+    """Crawl web efímero acotado; no escribe DB ni marca verificación.
+
+    ``permitir_respuesta_directa=False`` evita repetir la resolución de enlace
+    o cronograma cuando el servicio ya la intentó antes de calcular embeddings.
+    """
+    if not settings.web_retrieval_enabled:
+        return Recuperacion([], motivo_abstencion="SIN_FRAGMENTOS")
+
+    if permitir_respuesta_directa:
+        directa = await resolver_directo_web(pregunta, fecha_referencia)
+        if directa is not None:
+            return directa
 
     maximo = max(1, int(maximo_paginas))
     candidatas = await _urls_candidatas(pregunta, fecha_referencia, maximo)

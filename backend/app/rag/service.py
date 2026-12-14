@@ -27,7 +27,11 @@ from app.rag.retrieve import (
     recuperar,
 )
 from app.rag.validate import normalizar, validar_respuesta
-from app.rag.web import es_pregunta_temporal, recuperar_web
+from app.rag.web import (
+    es_pregunta_temporal,
+    recuperar_web,
+    resolver_directo_web,
+)
 
 TEXTO_EXTRACTIVO = (
     "No pude redactar una respuesta verificada; estos son los fragmentos más "
@@ -211,8 +215,25 @@ async def _generar_con_reintento_timeout(
     raise AssertionError("El bucle de reintento de timeout no devolvió ni lanzó.")
 
 
-async def _recuperar_web_si_habilitada(
+async def _resolver_directo_si_habilitado(
     pregunta: str, fecha: date
+) -> Recuperacion | None:
+    """Intenta enlace/cronograma antes de crear proveedores o embeddings."""
+    if not settings.web_retrieval_enabled:
+        return None
+    try:
+        return await asyncio.wait_for(
+            resolver_directo_web(pregunta, fecha),
+            timeout=TIEMPO_MAXIMO_WEB_SEGUNDOS,
+        )
+    except Exception:
+        return None
+
+
+async def _recuperar_web_si_habilitada(
+    pregunta: str,
+    fecha: date,
+    permitir_respuesta_directa: bool = True,
 ) -> Recuperacion | None:
     """Limita toda la vía web a 25 s y degrada al corpus sin propagar errores."""
     if not settings.web_retrieval_enabled:
@@ -223,6 +244,7 @@ async def _recuperar_web_si_habilitada(
                 pregunta,
                 fecha,
                 maximo_paginas=settings.web_max_pages,
+                permitir_respuesta_directa=permitir_respuesta_directa,
             ),
             timeout=TIEMPO_MAXIMO_WEB_SEGUNDOS,
         )
@@ -428,6 +450,17 @@ async def _responder_normalizado(
 ) -> dict:
     """Flujo RAG con el texto ya normalizado; no vuelve a normalizar."""
     fecha = fecha_referencia or date.today()
+
+    # Enlaces y cronogramas se resuelven antes de crear proveedores o motores:
+    # una respuesta directa no debe encolar embeddings ni despertar la GPU.
+    directa = await _resolver_directo_si_habilitado(pregunta, fecha)
+    if (
+        directa is not None
+        and directa.respuesta_directa
+        and not directa.respuesta_directa.get("abstencion")
+    ):
+        return _respuesta_directa_web(directa.respuesta_directa)
+
     proveedores = proveedores or ProveedoresRAG(
         crear_llm_provider(), crear_embedding_provider()
     )
@@ -442,7 +475,11 @@ async def _responder_normalizado(
                 proveedores.embeddings,
                 min_similarity,
             ),
-            _recuperar_web_si_habilitada(pregunta, fecha),
+            _recuperar_web_si_habilitada(
+                pregunta,
+                fecha,
+                permitir_respuesta_directa=False,
+            ),
         )
     finally:
         if motor_propio:
@@ -455,22 +492,29 @@ async def _responder_normalizado(
         recuperacion_corpus, recuperacion_web, pregunta, fecha
     )
     if recuperacion.motivo_abstencion:
-        return _abstencion(recuperacion.motivo_abstencion)
+        resultado = _abstencion(recuperacion.motivo_abstencion)
+    else:
+        fragmentos = recuperacion.fragmentos
+        try:
+            resultado = await asyncio.wait_for(
+                _responder_con_fragmentos(
+                    pregunta,
+                    fragmentos,
+                    recuperacion.conflicto,
+                    proveedores.llm,
+                    fecha,
+                    temporal,
+                ),
+                timeout=TIEMPO_MAXIMO_GENERACION_SEGUNDOS,
+            )
+        except asyncio.TimeoutError:
+            resultado = _extractivo(
+                fragmentos, "MODELO_TIMEOUT", recuperacion.conflicto
+            )
 
-    fragmentos = recuperacion.fragmentos
-    try:
-        return await asyncio.wait_for(
-            _responder_con_fragmentos(
-                pregunta,
-                fragmentos,
-                recuperacion.conflicto,
-                proveedores.llm,
-                fecha,
-                temporal,
-            ),
-            timeout=TIEMPO_MAXIMO_GENERACION_SEGUNDOS,
-        )
-    except asyncio.TimeoutError:
-        return _extractivo(
-            fragmentos, "MODELO_TIMEOUT", recuperacion.conflicto
-        )
+    # Si la intención de enlace existía pero no hubo coincidencia clara, el
+    # flujo normal tiene prioridad; solo se conserva la abstención específica
+    # cuando el corpus y la web tampoco aportan nada.
+    if resultado.get("abstencion") and directa is not None and directa.respuesta_directa:
+        return _respuesta_directa_web(directa.respuesta_directa)
+    return resultado

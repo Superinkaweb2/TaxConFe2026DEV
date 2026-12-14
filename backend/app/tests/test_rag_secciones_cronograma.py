@@ -464,25 +464,23 @@ async def test_responder_enlace_claro_no_llama_al_llm(
 
     monkeypatch.setattr(settings, "web_retrieval_enabled", True)
 
-    async def sin_corpus(*_args, **_kwargs):
-        return Recuperacion([])
-
     async def no_red(*_args, **_kwargs):
         raise AssertionError("La coincidencia clara no debe consultar la red")
 
-    monkeypatch.setattr("app.rag.service.recuperar", sin_corpus)
     monkeypatch.setattr("app.rag.web.obtener_secciones", no_red)
     monkeypatch.setattr("app.rag.web._resultados_gobpe", no_red)
     monkeypatch.setattr("app.rag.web._resultados_bing", no_red)
 
     llm = FakeLLMProvider()
+    embeddings = FakeEmbeddingProvider()
     resultado = await responder(
         "enlace de contacto de SUNAT",
         date(2026, 12, 14),
-        ProveedoresRAG(llm, FakeEmbeddingProvider()),
+        ProveedoresRAG(llm, embeddings),
         engine=object(),  # type: ignore[arg-type]
     )
     assert llm.call_count == 0
+    assert embeddings.llamadas == []
     assert resultado["modo"] == "enlace"
     assert resultado["abstencion"] is False
     assert resultado["motivo_abstencion"] is None
@@ -512,7 +510,11 @@ async def test_responder_enlace_no_encontrado_se_abstiene_sin_llm(
     async def sin_resultados(*_args, **_kwargs):
         return []
 
+    async def sin_web(*_args, **_kwargs):
+        return Recuperacion([])
+
     monkeypatch.setattr("app.rag.service.recuperar", sin_corpus)
+    monkeypatch.setattr("app.rag.service._recuperar_web_si_habilitada", sin_web)
     monkeypatch.setattr("app.rag.web.obtener_secciones", sin_secciones)
     monkeypatch.setattr("app.rag.web._resultados_gobpe", sin_resultados)
     monkeypatch.setattr("app.rag.web._resultados_bing", sin_resultados)
@@ -540,25 +542,59 @@ async def test_responder_cronograma_directo_no_llama_al_llm(
 
     monkeypatch.setattr(settings, "web_retrieval_enabled", True)
 
-    async def sin_corpus(*_args, **_kwargs):
-        return Recuperacion([])
-
     async def fetch_mensual(_url: str) -> str:
         return TEXTO_MENSUAL_NOV_2026
 
-    monkeypatch.setattr("app.rag.service.recuperar", sin_corpus)
     monkeypatch.setattr("app.rag.cronograma._fetch_texto", fetch_mensual)
 
     llm = FakeLLMProvider()
+    embeddings = FakeEmbeddingProvider()
     resultado = await responder(
         "cronograma de vencimientos de este mes para RUC terminado en 0, 5 y 9",
         date(2026, 12, 14),
-        ProveedoresRAG(llm, FakeEmbeddingProvider()),
+        ProveedoresRAG(llm, embeddings),
         engine=object(),  # type: ignore[arg-type]
     )
     assert llm.call_count == 0
+    assert embeddings.llamadas == []
     assert resultado["modo"] == "cronograma"
     assert resultado["abstencion"] is False
     assert "RUC terminado en 0: 17 de diciembre de 2026" in resultado["respuesta"]
     assert resultado["citas"][0]["url_oficial"] == "https://www.sunat.gob.pe/"
     assert resultado["citas"][0]["etiqueta_fuente"] == "Fuente web · no verificada"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "pregunta",
+    [
+        "enlace de contacto de SUNAT",
+        "cronograma de vencimientos de este mes para RUC terminado en 0, 5 y 9",
+    ],
+)
+async def test_respuesta_directa_no_crea_proveedores_ni_embeddings(
+    pregunta: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.rag.service import responder
+
+    monkeypatch.setattr(settings, "web_retrieval_enabled", True)
+
+    async def fetch_mensual(_url: str) -> str:
+        return TEXTO_MENSUAL_NOV_2026
+
+    async def no_crear_proveedor():
+        raise AssertionError(
+            "La respuesta directa no debe crear el LLM ni el proveedor de embeddings"
+        )
+
+    monkeypatch.setattr("app.rag.cronograma._fetch_texto", fetch_mensual)
+    monkeypatch.setattr("app.rag.service.crear_llm_provider", no_crear_proveedor)
+    monkeypatch.setattr(
+        "app.rag.service.crear_embedding_provider", no_crear_proveedor
+    )
+
+    resultado = await responder(pregunta, date(2026, 12, 14))
+
+    assert resultado["modo"] in {"enlace", "cronograma"}
+    assert resultado["abstencion"] is False

@@ -112,8 +112,11 @@ def test_sinonimos_de_enlace_reconocidos_en_la_intencion() -> None:
 async def test_responder_normaliza_antes_de_recuperar_y_resuelve_enlace_sin_llm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from app.rag import service as servicio
+
     monkeypatch.setattr(settings, "web_retrieval_enabled", True)
     preguntas: list[str] = []
+    consultas_directas: list[str] = []
 
     async def recuperar_falso(*_args, **kwargs):
         preguntas.append(_args[1] if len(_args) > 1 else kwargs["pregunta"])
@@ -122,20 +125,32 @@ async def test_responder_normaliza_antes_de_recuperar_y_resuelve_enlace_sin_llm(
     async def no_red(*_args, **_kwargs):
         raise AssertionError("La coincidencia sembrada no debe consultar la red")
 
+    resolver_real = servicio.resolver_directo_web
+
+    async def resolver_espia(pregunta, fecha):
+        consultas_directas.append(pregunta)
+        return await resolver_real(pregunta, fecha)
+
     monkeypatch.setattr("app.rag.service.recuperar", recuperar_falso)
+    monkeypatch.setattr("app.rag.service.resolver_directo_web", resolver_espia)
     monkeypatch.setattr("app.rag.web.obtener_secciones", no_red)
     monkeypatch.setattr("app.rag.web._resultados_gobpe", no_red)
     monkeypatch.setattr("app.rag.web._resultados_bing", no_red)
 
     llm = FakeLLMProvider()
+    embeddings = FakeEmbeddingProvider()
     resultado = await responder(
         "dame el lonk de contacto de SUNAT",
         date(2026, 12, 14),
-        ProveedoresRAG(llm, FakeEmbeddingProvider()),
+        ProveedoresRAG(llm, embeddings),
         engine=object(),  # type: ignore[arg-type]
     )
 
-    assert preguntas == ["dame el link de contacto de SUNAT"]
+    # El enlace se resuelve directo con el texto normalizado, sin recuperar
+    # corpus ni calcular embeddings.
+    assert consultas_directas == ["dame el link de contacto de SUNAT"]
+    assert preguntas == []
+    assert embeddings.llamadas == []
     assert llm.call_count == 0
     assert resultado["modo"] == "enlace"
     assert resultado["normalizacion"]["cambio"] is True
