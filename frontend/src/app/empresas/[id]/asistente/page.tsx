@@ -49,6 +49,8 @@ const MODO_CLASS: Record<string, string> = {
   redactado: "border-emerald-200 bg-emerald-50 text-emerald-800",
   extractivo: "border-sky-200 bg-sky-50 text-sky-800",
   abstencion: "border-amber-200 bg-amber-50 text-amber-800",
+  enlace: "border-teal-200 bg-teal-50 text-teal-800",
+  cronograma: "border-indigo-200 bg-indigo-50 text-indigo-800",
 };
 
 const CONTENEDOR_ASISTENTE = "mx-auto w-full max-w-5xl px-4 sm:px-6";
@@ -181,9 +183,10 @@ function CitaCard({ cita }: { cita: CitaAsistente }) {
           href={cita.url_oficial}
           target="_blank"
           rel="noreferrer"
+          data-testid={esWeb ? "enlace-web" : "enlace-fuente"}
           className="mt-2 inline-block text-xs font-medium text-sky-700 underline-offset-2 hover:underline"
         >
-          Ver fuente oficial ↗
+          {esWeb ? "Fuente web · no verificada ↗" : "Ver fuente oficial ↗"}
         </a>
       ) : null}
     </li>

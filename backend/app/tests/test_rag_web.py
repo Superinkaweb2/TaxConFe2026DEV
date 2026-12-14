@@ -209,37 +209,41 @@ async def test_recuperar_web_real_mock_cita_y_schedule(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(settings, "web_retrieval_enabled", True)
-    url = "https://www.sunat.gob.pe/orientacion/cronogramas/2026/cObligacionMensual2026.html"
-    contenido = """
-    CRONOGRAMA DE OBLIGACIONES MENSUALES - EJERCICIO 2026
-    PERÍODO TRIBUTARIO FECHA DE VENCIMIENTO SEGÚN EL ÚLTIMO DÍGITO DEL RUC
-    0 1 2 y 3 4 y 5 6 y 7 8 y 9
-    Nov-2026
-    17 Dic 18 Dic 21 Dic 22 Dic 23 Dic 24 Dic 28 Dic
-    Base Legal: Resolución de Superintendencia N° 281-2022/SUNAT.
-    Nota: cada casilla indica el último dígito del RUC y día calendario.
-    Sólo los dígitos 0 y 1 tienen un día por separado; los demás se agrupan 4 y 5.
-    """
+    url = "https://www.sunat.gob.pe/a/txt/vencimientos.txt"
+    contenido = (
+        "1|2026|11|\n"
+        "2|17|12|\n"
+        "2|18|12|\n"
+        "2|21|12|\n"
+        "2|22|12|\n"
+        "2|23|12|\n"
+        "2|24|12|\n"
+        "3|28|12|\n"
+    )
 
-    async def fake_urls(_pregunta, _fecha, _maximo):
-        return [(url, "SUNAT - Cronograma")]
+    async def fake_texto(_url):
+        return contenido
 
-    async def fake_download(_url, _titulo):
-        return contenido, [], _url
+    async def no_descargar(*_args, **_kwargs):
+        raise AssertionError("El cronograma directo no debe crawlear páginas genéricas")
 
-    monkeypatch.setattr("app.rag.web._urls_candidatas", fake_urls)
-    monkeypatch.setattr("app.rag.web._descargar_completo", fake_download)
+    monkeypatch.setattr("app.rag.cronograma._fetch_texto", fake_texto)
+    monkeypatch.setattr("app.rag.web._descargar_completo", no_descargar)
 
     recuperacion = await recuperar_web(
         "¿Qué día tengo que declarar en noviembre si mi RUC termina en 4?",
         date(2026, 12, 10),
     )
     assert recuperacion.motivo_abstencion is None
-    assert recuperacion.fragmentos
-    todo = "\n".join(fragmento.texto for fragmento in recuperacion.fragmentos)
-    assert "Nov-2026" in todo
-    assert "4 y 5" in todo
-    assert "22 Dic" in todo or "22\nDic" in todo
+    assert recuperacion.fragmentos == []
+    assert recuperacion.respuesta_directa is not None
+    directa = recuperacion.respuesta_directa
+    assert directa["modo"] == "cronograma"
+    assert directa["abstencion"] is False
+    assert "Período tributario de la tabla: noviembre de 2026." in directa["respuesta"]
+    assert "RUC terminado en 4 o 5" in directa["respuesta"]
+    assert "22 de diciembre de 2026" in directa["respuesta"]
+    assert "consultado el" in directa["respuesta"]
 
 
 @pytest.mark.asyncio
@@ -788,7 +792,9 @@ def test_fuentes_directas_cubren_tramites_cronograma_y_mef() -> None:
 
     assert clave[0][0] == "https://www.gob.pe/393-obtener-clave-sol"
     assert ruc[0][0] == "https://www.gob.pe/284-inscripcion-en-el-ruc"
-    assert any("cObligacionMensual2026" in url for url, _ in _fuentes_directas(
+    # El cronograma ya no se arma como URL fija aquí: lo resuelve
+    # app.rag.cronograma desde el bloque vigente de SUNAT.
+    assert not any("cObligacionMensual" in url for url, _ in _fuentes_directas(
         "Cronograma de vencimientos de este mes para RUC 0", fecha
     ))
     assert any("renta-anual-2026" in url for url, _ in renta)
@@ -805,20 +811,17 @@ async def test_url_directa_conocida_se_descarga_antes_generica(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(settings, "web_retrieval_enabled", True)
-    pregunta = "cronograma de vencimientos de este mes para RUC 0"
-    directa = (
-        "https://www.sunat.gob.pe/orientacion/cronogramas/"
-        "2026/cObligacionMensual2026.html"
-    )
+    pregunta = "¿Cómo obtener la clave SOL?"
+    directa = "https://www.gob.pe/393-obtener-clave-sol"
     generica = "https://www.gob.pe/565-consultar-ruc"
     descargas: list[str] = []
 
     async def candidatas(_pregunta, _fecha, _maximo):
-        return [(generica, "Consultar RUC"), (directa, "Cronograma SUNAT 2026")]
+        return [(generica, "Consultar RUC"), (directa, "Obtener clave SOL")]
 
     async def descargar(url, _titulo):
         descargas.append(url)
-        return "Cronograma 2026 con vencimientos según RUC", [], url
+        return "Obtén tu clave SOL en SUNAT Virtual", [], url
 
     monkeypatch.setattr("app.rag.web._urls_candidatas", candidatas)
     monkeypatch.setattr("app.rag.web._descargar_completo", descargar)

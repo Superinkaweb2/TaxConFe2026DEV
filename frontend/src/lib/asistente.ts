@@ -1,6 +1,11 @@
 export const ROLES_ASISTENTE = ["admin", "especialista", "revisor"] as const;
 
-export type ModoAsistente = "redactado" | "extractivo" | "abstencion";
+export type ModoAsistente =
+  | "redactado"
+  | "extractivo"
+  | "abstencion"
+  | "enlace"
+  | "cronograma";
 
 export type CitaAsistente = {
   fragmento_id: string;
@@ -57,6 +62,8 @@ export const MODO_LABEL: Record<ModoAsistente, string> = {
   redactado: "Redactado",
   extractivo: "Extractivo",
   abstencion: "Abstención",
+  enlace: "Enlace encontrado",
+  cronograma: "Cronograma vigente",
 };
 
 export const MOTIVO_ABSTENCION_TEXTO: Record<string, string> = {
@@ -66,6 +73,12 @@ export const MOTIVO_ABSTENCION_TEXTO: Record<string, string> = {
     "No se pudo validar la respuesta y sus citas; se omite por seguridad.",
   MODELO_NO_DISPONIBLE: "El asistente no está disponible en este momento.",
   MODELO_TIMEOUT: "El asistente agotó el tiempo de respuesta.",
+  ENLACE_NO_ENCONTRADO:
+    "No se encontró un enlace oficial para esa sección; no se inventó ninguna URL.",
+  CRONOGRAMA_NO_DISPONIBLE:
+    "No se pudo obtener el cronograma oficial vigente; no se inventaron fechas.",
+  PERIODO_NO_COINCIDE:
+    "La fuente oficial muestra otro período; no se usaron esas fechas.",
 };
 
 export const MOTIVO_MODO_TEXTO: Record<string, string> = {

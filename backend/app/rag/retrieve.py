@@ -52,6 +52,9 @@ class Recuperacion:
     fragmentos: list[Fragmento]
     conflicto: bool = False
     motivo_abstencion: str | None = None
+    # Respuesta determinista de la vía web (enlace o cronograma) que no nace
+    # de un chunk del corpus ni llama al LLM. Ver app.rag.service.
+    respuesta_directa: dict[str, Any] | None = None
 
 
 def _campos() -> str:

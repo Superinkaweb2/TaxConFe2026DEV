@@ -4,6 +4,7 @@ import asyncio
 import re
 from dataclasses import dataclass, replace
 from datetime import date
+from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -52,6 +53,16 @@ def _abstencion(motivo: str) -> dict:
         "VALIDACION_FALLIDA": "No se pudo validar la respuesta y sus citas; se omite por seguridad.",
         "MODELO_NO_DISPONIBLE": "El asistente no está disponible en este momento",
         "MODELO_TIMEOUT": "El asistente agotó el tiempo de respuesta.",
+        "ENLACE_NO_ENCONTRADO": (
+            "No se encontró un enlace oficial para esa sección; no se inventó "
+            "ninguna URL."
+        ),
+        "CRONOGRAMA_NO_DISPONIBLE": (
+            "No se pudo obtener el cronograma oficial vigente; no se inventaron fechas."
+        ),
+        "PERIODO_NO_COINCIDE": (
+            "La fuente oficial muestra otro período; no se usaron esas fechas."
+        ),
     }
     return {
         "respuesta": mensajes.get(motivo, "No se pudo responder la consulta."),
@@ -135,6 +146,48 @@ def _extractivo(
         "fragmentos_usados": [
             _fragmento_resumen(fragmento) for fragmento in fragmentos
         ],
+    }
+
+
+def _respuesta_directa_web(directa: dict) -> dict:
+    """Arma la respuesta determinista de enlace o cronograma sin llamar al LLM."""
+    modo = str(directa.get("modo") or "enlace")
+    abstencion = bool(directa.get("abstencion"))
+    motivo = directa.get("motivo_abstencion") if abstencion else None
+    url = directa.get("url")
+    titulo = str(directa.get("titulo") or "")
+    citas: list[dict] = []
+    if url:
+        citas.append(
+            {
+                "fragmento_id": "F1",
+                "chunk_id": 0,
+                "fuente_id": str(uuid5(NAMESPACE_URL, str(url))),
+                "titulo": titulo or str(url),
+                "numero": None,
+                "nivel": 2,
+                "nivel_etiqueta": "Fuente web",
+                "referencia": None,
+                "tema": None,
+                "postura": None,
+                "url_oficial": str(url),
+                "es_prueba": False,
+                "cita_textual": str(directa.get("cita_textual") or titulo or url),
+                "origen": "web",
+                "etiqueta_fuente": "Fuente web · no verificada",
+            }
+        )
+    return {
+        "respuesta": str(directa.get("respuesta") or ""),
+        "citas": citas,
+        # No hay chunk del corpus detrás de una respuesta directa; se evita
+        # inventar un chunk_id en fragmentos_usados (la auditoría guarda []).
+        "fragmentos_usados": [],
+        "conflicto": False,
+        "abstencion": abstencion,
+        "motivo_abstencion": motivo,
+        "modo": modo,
+        "motivo_modo": None,
     }
 
 
@@ -336,6 +389,9 @@ async def responder(
     finally:
         if motor_propio:
             await engine.dispose()
+
+    if recuperacion_web is not None and recuperacion_web.respuesta_directa:
+        return _respuesta_directa_web(recuperacion_web.respuesta_directa)
 
     recuperacion, temporal = _combinar_recuperaciones(
         recuperacion_corpus, recuperacion_web, pregunta, fecha

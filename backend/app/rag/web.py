@@ -8,17 +8,31 @@ import html as html_lib
 import ipaddress
 import re
 import socket
+from dataclasses import dataclass
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit, urlunsplit
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 import yaml
 
 from app.core.config import REPO_ROOT, settings
+from app.rag.cronograma import (
+    es_consulta_cronograma_directa,
+    responder_cronograma,
+)
+from app.rag.discover import (
+    UMBRAL_SECCION,
+    Seccion,
+    buscar_secciones,
+    obtener_secciones,
+    puntuar_seccion,
+    secciones_semilla,
+    tokens_relevantes,
+)
 from app.rag.ingest import chunks_fallback
 from app.rag.retrieve import Fragmento, Recuperacion, _seleccionar_para_contexto
 from app.rag.validate import normalizar
@@ -243,6 +257,218 @@ def _anio_pregunta(pregunta: str, fecha_referencia: date) -> int:
     return int(coincidencia.group(1)) if coincidencia else fecha_referencia.year
 
 
+# --- Solicitudes de enlace y descubrimiento de secciones -----------------
+
+UMBRAL_ENLACE_DIRECTO = 3.2
+UMBRAL_ENLACE_BUSQUEDA = 2.5
+TIEMPO_MAXIMO_DESCUBRIMIENTO = 12.0
+
+_PALABRAS_ENLACE = {
+    "enlace", "enlaces", "link", "links", "url", "urls",
+    "hipervinculo", "hipervinculos",
+}
+_FRASES_ENLACE = (
+    "pagina web", "pagina oficial", "sitio web", "sitio oficial",
+    "seccion del sitio", "seccion de la pagina", "seccion oficial",
+    "seccion sobre", "seccion de", "apartado del sitio",
+)
+# Si la consulta pide explicación, plazo, norma o un trámite, no se responde
+# solo con un enlace: sigue el flujo normal de recuperación.
+_MOTIVOS_NO_ENLACE = (
+    "que es", "que significa", "que son", "para que sirve", "explica",
+    "explicar", "plazo", "vence", "vencimiento", "vencimientos", "declarar",
+    "declaracion", "pagar", "pago", "norma", "ley", "articulo", "requisito",
+    "requisitos", "como se", "como obtener", "como sacar", "como tramitar",
+    "cuando", "cuanto", "calcular", "tengo que", "debo", "sancion", "multa",
+    "tasa", "impuesto", "diferencia", "resumen",
+)
+_MOTIVOS_NO_SECCION = _MOTIVOS_NO_ENLACE + (
+    "cronograma", "calendario", "fecha", "fechas", "como", "que dia",
+)
+
+
+@dataclass(frozen=True)
+class ResultadoEnlace:
+    encontrado: bool
+    url: str | None
+    titulo: str
+    cita_textual: str
+    respuesta: str
+
+
+def es_solicitud_enlace(pregunta: str) -> str | None:
+    """Devuelve el texto normalizado si la intención completa es pedir un enlace.
+
+    Cubre dos casos: pedir explícitamente link/enlace/URL/sección, o nombrar
+    una sección conocida del menú oficial sin pedir explicación ni plazos.
+    """
+    texto = normalizar(pregunta)
+    if not texto:
+        return None
+    palabras = set(re.findall(r"[a-z0-9]+", texto))
+    pide_explicacion = any(motivo in texto for motivo in _MOTIVOS_NO_ENLACE)
+    menciona_enlace = bool(palabras & _PALABRAS_ENLACE) or any(
+        frase in texto for frase in _FRASES_ENLACE
+    )
+    if menciona_enlace:
+        return None if pide_explicacion else texto
+
+    if any(motivo in texto for motivo in _MOTIVOS_NO_SECCION):
+        return None
+    if len(texto.split()) > 16:
+        return None
+    if len(tokens_relevantes(texto)) < 2:
+        return None
+    if buscar_secciones(
+        texto, secciones_semilla(), maximo=1, umbral=UMBRAL_ENLACE_DIRECTO
+    ):
+        return texto
+    return None
+
+
+def _url_real_sin_ancla(url: str) -> str | None:
+    """URL HTTPS permitida, sin ``#ancla`` ni credenciales."""
+    try:
+        partes = urlsplit(url.strip())
+    except ValueError:
+        return None
+    if partes.scheme != "https" or not partes.hostname:
+        return None
+    limpia = urlunsplit((partes.scheme, partes.netloc, partes.path, partes.query, ""))
+    return limpia if _url_permitida(limpia) else None
+
+
+def _resultado_enlace_encontrado(url: str, titulo: str) -> ResultadoEnlace:
+    limpia = _url_real_sin_ancla(url)
+    if limpia is None:
+        return _resultado_enlace_no_encontrado(titulo)
+    titulo_limpio = re.sub(r"\s+", " ", titulo).strip() or limpia
+    respuesta = (
+        f"Encontré esta sección en un sitio oficial: «{titulo_limpio}».\n"
+        f"{limpia}\n"
+        "Fuente web · no verificada. Revisa la página antes de usarla."
+    )
+    return ResultadoEnlace(
+        encontrado=True,
+        url=limpia,
+        titulo=titulo_limpio,
+        cita_textual=f"Sección oficial: {titulo_limpio}.",
+        respuesta=respuesta,
+    )
+
+
+def _resultado_enlace_no_encontrado(pregunta: str) -> ResultadoEnlace:
+    respuesta = (
+        "No encontré en los sitios oficiales permitidos (sunat.gob.pe, gob.pe, "
+        f"mef.gob.pe) un enlace que corresponda a «{pregunta.strip()}». "
+        "No inventaré una URL; revisa el menú oficial o indica el nombre exacto "
+        "de la sección."
+    )
+    return ResultadoEnlace(
+        encontrado=False,
+        url=None,
+        titulo="Enlace no encontrado",
+        cita_textual="",
+        respuesta=respuesta,
+    )
+
+
+def _mejor_candidato_busqueda(
+    objetivo: str, resultados: list[tuple[str, str]]
+) -> ResultadoEnlace | None:
+    mejor: tuple[float, str, str] | None = None
+    for url, titulo in resultados:
+        puntuacion = puntuar_seccion(objetivo, Seccion(titulo=titulo, url=url))
+        if puntuacion < UMBRAL_ENLACE_BUSQUEDA:
+            continue
+        if mejor is None or puntuacion > mejor[0]:
+            mejor = (puntuacion, url, titulo)
+    if mejor is None:
+        return None
+    _puntuacion, url, titulo = mejor
+    return _resultado_enlace_encontrado(url, titulo)
+
+
+async def resolver_enlace(pregunta: str) -> ResultadoEnlace:
+    """Resuelve un enlace real dentro de dominios permitidos, sin LLM.
+
+    Orden: atajos sembrados del menú oficial, índice de secciones descubiertas
+    (caché ~6 h, tiempo acotado), buscador de gob.pe y búsqueda restringida.
+    """
+    objetivo = normalizar(pregunta)
+    for _puntuacion, seccion in buscar_secciones(
+        objetivo, secciones_semilla(), maximo=3, umbral=UMBRAL_ENLACE_DIRECTO
+    ):
+        resultado = _resultado_enlace_encontrado(seccion.url, seccion.titulo)
+        if resultado.encontrado:
+            return resultado
+
+    try:
+        secciones = await asyncio.wait_for(
+            obtener_secciones(), timeout=TIEMPO_MAXIMO_DESCUBRIMIENTO
+        )
+    except Exception:
+        secciones = ()
+    for _puntuacion, seccion in buscar_secciones(
+        objetivo, secciones, maximo=3, umbral=UMBRAL_ENLACE_DIRECTO
+    ):
+        resultado = _resultado_enlace_encontrado(seccion.url, seccion.titulo)
+        if resultado.encontrado:
+            return resultado
+
+    resultado = _mejor_candidato_busqueda(
+        objetivo, await _resultados_gobpe(objetivo, 5)
+    )
+    if resultado is not None:
+        return resultado
+
+    proveedor = settings.web_search_provider.strip().lower()
+    if proveedor not in {"none", "off", "gobpe"}:
+        restringidos: list[tuple[str, str]] = []
+        if settings.web_search_api_key.strip():
+            restringidos.extend(await _resultados_brave(objetivo, 5))
+        if not restringidos:
+            restringidos.extend(await _resultados_bing(objetivo, 5))
+        resultado = _mejor_candidato_busqueda(objetivo, restringidos)
+        if resultado is not None:
+            return resultado
+
+    return _resultado_enlace_no_encontrado(pregunta)
+
+
+def _recuperacion_enlace(resultado: ResultadoEnlace) -> Recuperacion:
+    motivo = None if resultado.encontrado else "ENLACE_NO_ENCONTRADO"
+    return Recuperacion(
+        [],
+        motivo_abstencion=motivo,
+        respuesta_directa={
+            "modo": "enlace",
+            "respuesta": resultado.respuesta,
+            "url": resultado.url,
+            "titulo": resultado.titulo,
+            "cita_textual": resultado.cita_textual,
+            "abstencion": not resultado.encontrado,
+            "motivo_abstencion": motivo,
+        },
+    )
+
+
+def _recuperacion_cronograma(resultado) -> Recuperacion:
+    return Recuperacion(
+        [],
+        motivo_abstencion=resultado.motivo_abstencion,
+        respuesta_directa={
+            "modo": "cronograma",
+            "respuesta": resultado.respuesta,
+            "url": resultado.url,
+            "titulo": resultado.titulo,
+            "cita_textual": resultado.cita_textual,
+            "abstencion": resultado.abstencion,
+            "motivo_abstencion": resultado.motivo_abstencion,
+        },
+    )
+
+
 def _resultados_registrados(pregunta: str, maximo: int) -> list[tuple[str, str]]:
     """Reutiliza enlaces ya incluidos por el gerente; no descubre internet gratis."""
     excel = REPO_ROOT / "docs" / "bateria_consultas_ff.xlsx"
@@ -292,13 +518,6 @@ def _fuentes_directas(pregunta: str, fecha_referencia: date) -> list[tuple[str, 
     fuentes: list[tuple[str, str]] = []
     pregunta_normalizada = normalizar(pregunta)
     anio = _anio_pregunta(pregunta, fecha_referencia)
-    if _pregunta_cronograma(pregunta):
-        url = (
-            "https://www.sunat.gob.pe/orientacion/cronogramas/"
-            f"{anio}/cObligacionMensual{anio}.html"
-        )
-        titulo = f"SUNAT - Cronograma de Obligaciones Mensuales ejercicio {anio}"
-        fuentes.append((url, titulo))
 
     if "clave sol" in pregunta_normalizada:
         fuentes.extend(
@@ -567,9 +786,32 @@ async def _resultados_busqueda(pregunta: str, maximo: int) -> list[tuple[str, st
     return unicos
 
 
+async def _resultados_secciones(
+    pregunta: str, maximo: int
+) -> list[tuple[str, str]]:
+    """Secciones del índice descubierto que se parecen a la consulta."""
+    try:
+        secciones = await asyncio.wait_for(
+            obtener_secciones(), timeout=8.0
+        )
+    except Exception:
+        return []
+    return [
+        (seccion.url, seccion.titulo)
+        for _puntuacion, seccion in buscar_secciones(
+            pregunta, secciones, maximo=maximo, umbral=UMBRAL_SECCION
+        )
+    ]
+
+
 async def _urls_candidatas(pregunta: str, fecha_referencia: date, maximo: int) -> list[tuple[str, str]]:
     candidatas = _fuentes_directas(pregunta, fecha_referencia)
-    candidatas.extend(await _resultados_busqueda(pregunta, maximo))
+    restantes = max(0, maximo - len(candidatas))
+    if restantes:
+        candidatas.extend(await _resultados_busqueda(pregunta, restantes))
+    restantes = max(0, maximo - len(candidatas))
+    if restantes:
+        candidatas.extend(await _resultados_secciones(pregunta, restantes))
     restantes = max(0, maximo - len(candidatas))
     if restantes:
         candidatas.extend(_resultados_registrados(pregunta, restantes))
@@ -722,6 +964,14 @@ async def recuperar_web(
     """Crawl web efímero acotado; no escribe DB ni marca verificación."""
     if not settings.web_retrieval_enabled:
         return Recuperacion([], motivo_abstencion="SIN_FRAGMENTOS")
+
+    # Respuestas deterministas (sin LLM) para enlaces y cronograma vigente.
+    if es_consulta_cronograma_directa(pregunta):
+        return _recuperacion_cronograma(
+            await responder_cronograma(pregunta, fecha_referencia)
+        )
+    if es_solicitud_enlace(pregunta) is not None:
+        return _recuperacion_enlace(await resolver_enlace(pregunta))
 
     maximo = max(1, int(maximo_paginas))
     candidatas = await _urls_candidatas(pregunta, fecha_referencia, maximo)
