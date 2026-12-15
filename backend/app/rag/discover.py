@@ -25,10 +25,13 @@ from app.rag.validate import normalizar
 USER_AGENT = "TaxConFe/1.0 (+RAG section discovery; human review)"
 MAX_PAGINAS = 10
 MAX_PROFUNDIDAD = 2
-MAX_ENLACES_POR_PAGINA = 60
+# Los menús oficiales pueden tener cientos de enlaces con texto (la portada de
+# SBS tiene más de 300); recortarlos dejaba fuera las secciones temáticas
+# (tasas, tipo de cambio, estadísticas).
+MAX_ENLACES_POR_PAGINA = 400
 # Portadas encoladas para el descubrimiento: una por dominio permitido.
 MAX_ENTRADAS = 12
-MAX_SECCIONES = 400
+MAX_SECCIONES = 4000
 MAX_BYTES = 2_000_000
 TTL_SEGUNDOS = 6 * 60 * 60
 UMBRAL_SECCION = 2.5
@@ -42,6 +45,26 @@ PARTES_EXCLUIDAS = ("javascript:", "mailto:", "tel:", "data:", "logout", "log-ou
 # Almacenes de archivos: se permiten como origen de documentos, pero no se
 # rastrean como si fueran portadas con menú.
 DOMINIOS_SIN_PORTADA = ("cdn.www.gob.pe",)
+# Orden de rastreo: primero los dominios más consultados.
+PRIORIDAD_DOMINIOS = ("sunat.gob.pe", "gob.pe", "sbs.gob.pe", "mef.gob.pe")
+# Páginas descargadas en paralelo por tanda: acorta el tiempo del rastreo sin
+# ampliar el número de páginas ni la profundidad.
+CONCURRENCIA_DESCUBRIMIENTO = 6
+# Tiempo máximo del rastreo: si se agota, se conserva lo descubierto hasta ese
+# momento en lugar de perderlo todo.
+TIEMPO_MAXIMO_DESCUBRIMIENTO = 12.0
+# Palabras de ruta sin valor temático: no deben rigir la similitud.
+TOKENS_RUTA_GENERICOS = {
+    "www", "http", "https", "index", "html", "htm", "php", "aspx", "asp",
+    "es", "en", "pagina", "institucional", "default", "home", "principal",
+    "pdf", "file", "upload", "document", "docs", "pe", "gob", "sunat", "sbs",
+    "mef", "congreso", "elperuano", "comunidadandina",
+}
+# Nombres de dominio: no describen el tema de una sección.
+TOKENS_DOMINIO = {
+    "sunat", "gob", "pe", "mef", "sbs", "congreso", "elperuano",
+    "comunidadandina",
+}
 TITULOS_GENERICOS = {
     "inicio", "leer mas", "ver mas", "ver todos", "ver todas", "conocer mas",
     "ir", "click aqui", "aqui", "menu", "cerrar", "compartir",
@@ -292,32 +315,104 @@ def tokens_relevantes(texto: str) -> set[str]:
     return _tokens_relevantes(texto)
 
 
-def puntuar_seccion(consulta: str, seccion: Seccion) -> float:
-    """Similitud determinista sobre el título; nunca consulta al LLM.
+def _canonical(token: str) -> str:
+    """Forma singular estable de un token (``tasas``→``tasa``, ``intereses``→``inter``).
 
-    Se usa solo el título visible de la sección: la ruta suele compartir
-    palabras genéricas (``contactenos``, ``institucional``) que provocarían
-    falsos positivos entre secciones distintas.
+    Se aplica igual a la consulta y a la sección, de modo que el plural y el
+    singular se reconocen sin depender de reglas por palabra.
     """
-    consulta_tokens = _tokens_relevantes(consulta)
-    seccion_tokens = _tokens_relevantes(seccion.titulo)
+    actual = token
+    for _ in range(3):
+        if len(actual) > 5 and actual.endswith("es"):
+            actual = actual[:-2]
+        elif len(actual) > 4 and actual.endswith("s"):
+            actual = actual[:-1]
+        else:
+            break
+    return actual
+
+
+def _tokens_comparables(texto: str) -> set[str]:
+    """Tokens canónicos para comparar consulta y sección."""
+    return {_canonical(token) for token in _tokens_relevantes(texto)}
+
+
+def _tokens_ruta(url: str) -> set[str]:
+    """Tokens con significado de la ruta de la sección.
+
+    La ruta aporta el tema (``/directorio-de-empresas-supervisadas/``), pero
+    trae palabras genéricas y el nombre del dominio, que no deben confundir la
+    similitud; por eso se descartan.
+    """
+    tokens: set[str] = set()
+    for parte in urlsplit(url).path.split("/"):
+        for token in re.findall(r"[a-z0-9]+", normalizar(parte)):
+            if len(token) <= 2 or token.isdigit():
+                continue
+            if token in TOKENS_RUTA_GENERICOS:
+                continue
+            tokens.add(_canonical(token))
+    return tokens
+
+
+def _mejor_fraccion(consulta_tokens: set[str], seccion_tokens: set[str]) -> float:
+    """Fracción mejor cubierta de la consulta por la sección.
+
+    Una consulta larga («tasas de interés SBS depósitos y créditos») no la
+    cubre ninguna página completa; lo pertinente es su **núcleo** (las dos
+    palabras que identifican el tema). Se mide el mejor par de la consulta que
+    aparece en la sección, de forma determinista y sin LLM.
+    """
+    if not consulta_tokens:
+        return 0.0
+    if len(consulta_tokens) == 1:
+        return 1.0 if consulta_tokens & seccion_tokens else 0.0
+    mejor = 0.0
+    for a in consulta_tokens:
+        for b in consulta_tokens:
+            if a >= b:
+                continue
+            comunes = len({a, b} & seccion_tokens)
+            if comunes:
+                mejor = max(mejor, comunes / 2)
+    return mejor
+
+
+def puntuar_seccion(consulta: str, seccion: Seccion) -> float:
+    """Similitud determinista sobre el título y la ruta; nunca consulta al LLM.
+
+    Se combinan los tokens del **título visible** con los de la **ruta** de la
+    sección, descartando de esta las palabras genéricas (``index``, ``institucional``…)
+    y el nombre del dominio: así ``tasas de interés SBS`` encuentra la sección
+    ``/estadisticas/tasa-de-interes/tasas-de-interes-promedio`` aunque el menú
+    solo diga «Promedio». El umbral de similitud no se modifica y se exige que
+    la consulta y la sección compartan al menos dos palabras (una si la
+    consulta es de una sola palabra) para no devolver secciones por un único
+    término genérico.
+    """
+    consulta_tokens = {
+        token
+        for token in _tokens_comparables(consulta)
+        if token not in TOKENS_DOMINIO
+    }
+    seccion_tokens = _tokens_comparables(seccion.titulo) | _tokens_ruta(seccion.url)
     if not consulta_tokens or not seccion_tokens:
         return 0.0
 
     comunes = consulta_tokens & seccion_tokens
-    if not comunes:
-        ratio = difflib.SequenceMatcher(
-            None, " ".join(sorted(consulta_tokens)), " ".join(sorted(seccion_tokens))
-        ).ratio()
-        return ratio if ratio >= 0.75 else 0.0
+    minimo = 1 if len(consulta_tokens) == 1 else 2
+    if len(comunes) < minimo:
+        # Una sola palabra en común no identifica una sección: se descarta.
+        return 0.0
 
+    fraccion = _mejor_fraccion(consulta_tokens, seccion_tokens)
     cobertura_consulta = len(comunes) / len(consulta_tokens)
     cobertura_seccion = len(comunes) / len(seccion_tokens)
     ratio = difflib.SequenceMatcher(
         None, " ".join(sorted(consulta_tokens)), " ".join(sorted(seccion_tokens))
     ).ratio()
     bonus = 2.0 if consulta_tokens <= seccion_tokens else 0.0
-    return 2.5 * cobertura_consulta + cobertura_seccion + ratio + bonus
+    return 2.5 * fraccion + 0.5 * cobertura_consulta + cobertura_seccion + ratio + bonus
 
 
 def buscar_secciones(
@@ -427,9 +522,19 @@ def _entradas(dominios: tuple[str, ...]) -> list[str]:
     Cada dominio permitido recibe al menos su portada para que sus secciones
     entren al índice. Los almacenes de archivos (CDN) no se rastrean: sus
     documentos se descubren por los enlaces publicados en las páginas oficiales.
+    El orden es el de uso real (SUNAT, gob.pe, SBS y luego el resto) para que,
+    si el rastreo se corta por tiempo, queden las secciones más consultadas.
     """
     entradas: list[str] = []
-    for dominio in dominios:
+    dominios_ordenados = sorted(
+        dominios,
+        key=lambda dominio: (
+            PRIORIDAD_DOMINIOS.index(dominio)
+            if dominio in PRIORIDAD_DOMINIOS
+            else len(PRIORIDAD_DOMINIOS),
+        ),
+    )
+    for dominio in dominios_ordenados:
         if dominio in DOMINIOS_SIN_PORTADA:
             continue
         if dominio == "sunat.gob.pe":
@@ -445,14 +550,29 @@ def _entradas(dominios: tuple[str, ...]) -> list[str]:
     return entradas
 
 
+async def _cargar_pagina(
+    url: str, fetch: Callable[[str], Awaitable[str | None]]
+) -> str | None:
+    """Descarga una página respetando ``robots.txt``; ``None`` si no se puede."""
+    if not await _robots_permite(url):
+        return None
+    return await fetch(url)
+
+
 async def descubrir_secciones(
     dominios: tuple[str, ...] | None = None,
     *,
     max_paginas: int = MAX_PAGINAS,
     max_profundidad: int = MAX_PROFUNDIDAD,
     fetch: Callable[[str], Awaitable[str | None]] | None = None,
+    tiempo_maximo: float = TIEMPO_MAXIMO_DESCUBRIMIENTO,
 ) -> tuple[Seccion, ...]:
-    """Crawl acotado de portadas/menús; devuelve un índice de secciones."""
+    """Crawl acotado de portadas/menús; devuelve un índice de secciones.
+
+    El rastreo se detiene al agotarse ``tiempo_maximo`` conservando lo ya
+    descubierto: es preferible un índice parcial de los dominios prioritarios
+    que ningún índice por haber agotado el tiempo.
+    """
     if dominios is None:
         from app.rag.web import _dominios_permitidos
 
@@ -461,53 +581,79 @@ async def descubrir_secciones(
     if not dominios:
         return secciones_semilla()
     fetch = fetch or _fetch_html
+    inicio = time.monotonic()
 
     secciones: list[Seccion] = list(secciones_semilla())
     procesadas: set[str] = set()
     encoladas: set[str] = set()
-    cola: list[tuple[int, int, str]] = []
+    cola: list[tuple[int, int, int, str]] = []
     for indice, url in enumerate(_entradas(dominios)):
         if url not in encoladas:
-            heapq.heappush(cola, (0, _prioridad_url(url), url))
+            heapq.heappush(cola, (0, _prioridad_url(url), indice, url))
             encoladas.add(url)
         if indice >= MAX_ENTRADAS:
             break
 
-    while cola and len(procesadas) < max(1, max_paginas):
-        profundidad, _prioridad, url = heapq.heappop(cola)
-        if url in procesadas:
-            continue
-        procesadas.add(url)
-        if not await _robots_permite(url):
-            continue
-        html = await fetch(url)
-        if not html:
-            continue
-        enlaces = extraer_enlaces(html, url, dominios=dominios)
-        if len(enlaces) > MAX_ENLACES_POR_PAGINA:
-            enlaces = enlaces[:MAX_ENLACES_POR_PAGINA]
-        for texto, destino in enlaces:
-            if normalizar(texto) in TITULOS_GENERICOS:
+    descargadas = 0
+    while cola and descargadas < max(1, max_paginas):
+        # Las páginas de una tanda se descargan en paralelo; el orden del
+        # resultado sigue siendo determinista (se respeta el orden de la cola).
+        tanda: list[tuple[int, str]] = []
+        while (
+            cola
+            and len(tanda) < CONCURRENCIA_DESCUBRIMIENTO
+            and descargadas + len(tanda) < max(1, max_paginas)
+        ):
+            profundidad, _prioridad, _orden, url = heapq.heappop(cola)
+            if url in procesadas:
                 continue
-            secciones.append(
-                Seccion(
-                    titulo=texto,
-                    url=destino,
-                    nivel=profundidad,
-                    origen="menu" if destino == _url_sin_ancla(url) else "descubierta",
+            procesadas.add(url)
+            tanda.append((profundidad, url))
+        if not tanda:
+            break
+        if time.monotonic() - inicio >= tiempo_maximo:
+            break
+        descargadas += len(tanda)
+
+        paginas = await asyncio.gather(
+            *(_cargar_pagina(url, fetch) for _profundidad, url in tanda)
+        )
+
+        for (profundidad, url), html in zip(tanda, paginas):
+            if not html:
+                continue
+            enlaces = extraer_enlaces(html, url, dominios=dominios)
+            if len(enlaces) > MAX_ENLACES_POR_PAGINA:
+                enlaces = enlaces[:MAX_ENLACES_POR_PAGINA]
+            for texto, destino in enlaces:
+                if normalizar(texto) in TITULOS_GENERICOS:
+                    continue
+                secciones.append(
+                    Seccion(
+                        titulo=texto,
+                        url=destino,
+                        nivel=profundidad,
+                        origen="menu" if destino == _url_sin_ancla(url) else "descubierta",
+                    )
                 )
-            )
-            if destino == _url_sin_ancla(url):
-                continue
-            if profundidad >= max_profundidad:
-                continue
-            if destino in procesadas or destino in encoladas:
-                continue
-            if len(encoladas) >= max_paginas * 4:
-                continue
-            heapq.heappush(cola, (profundidad + 1, _prioridad_url(destino), destino))
-            encoladas.add(destino)
-        await asyncio.sleep(0)
+                if destino == _url_sin_ancla(url):
+                    continue
+                if profundidad >= max_profundidad:
+                    continue
+                if destino in procesadas or destino in encoladas:
+                    continue
+                if len(encoladas) >= max_paginas * 4:
+                    continue
+                heapq.heappush(
+                    cola,
+                    (
+                        profundidad + 1,
+                        _prioridad_url(destino),
+                        len(encoladas),
+                        destino,
+                    ),
+                )
+                encoladas.add(destino)
 
     unicas: dict[tuple[str, str], Seccion] = {}
     for seccion in secciones:
@@ -522,17 +668,42 @@ async def descubrir_secciones(
 
 
 _CACHE_SECCIONES: dict[str, tuple[float, tuple[Seccion, ...]]] = {}
+_TAREA_DESCUBRIMIENTO: asyncio.Task[tuple[Seccion, ...]] | None = None
 
 
 def limpiar_cache_secciones() -> None:
     _CACHE_SECCIONES.clear()
     _ROBOTS.clear()
+    global _TAREA_DESCUBRIMIENTO
+    tarea = _TAREA_DESCUBRIMIENTO
+    _TAREA_DESCUBRIMIENTO = None
+    if tarea is not None and not tarea.done():
+        tarea.cancel()
+
+
+async def _descubrir_y_cachear(
+    clave: str,
+    dominios: tuple[str, ...],
+    fetch: Callable[[str], Awaitable[str | None]] | None,
+) -> tuple[Seccion, ...]:
+    """Rastrea y guarda el índice; el trabajo no se pierde si nadie lo espera."""
+    try:
+        secciones = await descubrir_secciones(dominios, fetch=fetch)
+    except Exception:
+        secciones = secciones_semilla()
+    _CACHE_SECCIONES[clave] = (time.monotonic(), secciones)
+    return secciones
 
 
 async def obtener_secciones(
     *, forzar: bool = False, fetch: Callable[[str], Awaitable[str | None]] | None = None
 ) -> tuple[Seccion, ...]:
-    """Índice con TTL de ~6 h; si el crawl falla, quedan las semillas."""
+    """Índice con TTL de ~6 h; si el crawl falla, quedan las semillas.
+
+    Si el llamador se cansa de esperar (por ejemplo, se agotó su presupuesto de
+    tiempo), el rastreo **continúa en segundo plano** y queda cacheado para las
+    siguientes consultas; no se descarta el trabajo ya realizado.
+    """
     from app.rag.web import _dominios_permitidos
 
     dominios = _dominios_permitidos()
@@ -541,9 +712,15 @@ async def obtener_secciones(
     guardado = _CACHE_SECCIONES.get(clave)
     if not forzar and guardado is not None and ahora - guardado[0] < TTL_SEGUNDOS:
         return guardado[1]
+
+    global _TAREA_DESCUBRIMIENTO
+    tarea = _TAREA_DESCUBRIMIENTO
+    if forzar or tarea is None or tarea.done():
+        tarea = asyncio.create_task(_descubrir_y_cachear(clave, dominios, fetch))
+        _TAREA_DESCUBRIMIENTO = tarea
     try:
-        secciones = await descubrir_secciones(dominios, fetch=fetch)
+        return await asyncio.shield(tarea)
+    except asyncio.CancelledError:
+        raise
     except Exception:
-        secciones = secciones_semilla()
-    _CACHE_SECCIONES[clave] = (ahora, secciones)
-    return secciones
+        return secciones_semilla()

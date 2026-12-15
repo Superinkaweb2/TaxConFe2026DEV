@@ -151,6 +151,10 @@ El gerente pidió ampliar las fuentes a todo lo publicado dentro de un dominio (
 
 1. **Filtro por dominio, no por página:** `sbs.gob.pe` y `cdn.www.gob.pe` se declaran dominios permitidos; toda sección dentro de ellos es fuente válida (subdominios incluidos). El CDN no se rastrea como portada: sus documentos se descubren por los enlaces publicados en las páginas oficiales.
 2. **Scraping por secciones:** el descubrimiento recorre la portada de cada dominio permitido (incluida `https://www.sbs.gob.pe/`), y las secciones del dominio que la consulta menciona van antes que los buscadores y que las secciones de otros dominios.
+   - **Menú completo:** la portada de SBS tiene más de 300 enlaces con texto; el recorte anterior (60) dejaba fuera las secciones temáticas (tasas, tipo de cambio, estadísticas). El índice conserva hasta 400 enlaces por página y 4000 secciones.
+   - **Emparejamiento por tema:** la similitud combina el título visible y la **ruta** de la sección (`/estadisticas/tasa-de-interes/tasas-de-interes-promedio`), de modo que una sección titulada «Promedio» se encuentra por «tasas de interés». Se reconoce el plural (`tasas`/`tasa`) y se exige que consulta y sección compartan al menos dos palabras (una si la consulta es de una sola palabra). **El umbral de similitud no se modifica.**
+   - **Rastreo eficiente:** las páginas se descargan en paralelo por tandas, el rastreo respeta un tiempo máximo (conserva lo descubierto si se agota) y, si el llamador se cansa de esperar, **el rastreo continúa en segundo plano** y queda cacheado para la siguiente consulta.
+   - **Por qué el índice importa:** los buscadores HTML sin API key (Bing, DuckDuckGo, Mojeek) no respetan el operador `site:` para robots, por lo que el índice de secciones y el buscador de `gob.pe` son las vías reales hacia `sbs.gob.pe` y los documentos de `cdn.www.gob.pe`.
 3. **Marcadores `[F#]` operativos:** cada cita tiene un identificador único por mensaje (`cita-{idMensaje}-F{n}`) y el clic abre el panel de fuentes y se desplaza a la cita después de dibujarla; los marcadores sin cita disponible siguen ocultos.
 4. **Enlaces clicables en la respuesta principal:** las URL `http(s)` del texto de la respuesta se renderizan como enlaces (`target="_blank"`, `rel="noreferrer"`); solo los esquemas `http(s)` se convierten.
 
@@ -158,8 +162,10 @@ El gerente pidió ampliar las fuentes a todo lo publicado dentro de un dominio (
 1. Una prueba comprueba que `sbs.gob.pe` y `cdn.www.gob.pe` están permitidos, que una ruta interna desconocida de esos dominios es válida y que un host ajeno sigue rechazado.
 2. Una prueba comprueba que el descubrimiento genera la portada de SBS y que el CDN no se rastrea como portada.
 3. Una prueba comprueba que, con una consulta que menciona SBS, las secciones de SBS se ordenan antes que las de otro dominio.
-4. Una prueba de interfaz comprueba que las URL de la respuesta se convierten en enlaces y que los esquemas no `http(s)` no lo hacen.
-5. `pytest`, lint, build y pruebas de marcadores en verde. Sin Redis, sin workers y sin tocar `app/engine` ni `app/ingestion`.
+4. Una prueba comprueba que la sección «Promedio» de SBS se encuentra por «tasas de interés» (por la ruta y el plural) y que una palabra genérica compartida no basta.
+5. Una prueba comprueba que el rastreo descarga páginas en paralelo, respeta el tiempo máximo y deja el índice cacheado aunque el llamador agote su espera.
+6. Una prueba de interfaz comprueba que las URL de la respuesta se convierten en enlaces y que los esquemas no `http(s)` no lo hacen.
+7. `pytest`, lint, build y pruebas de marcadores en verde. Sin Redis, sin workers y sin tocar `app/engine` ni `app/ingestion`.
 
 ### Fase C — Archivos privados, enrutador de fuentes y caso Excel
 

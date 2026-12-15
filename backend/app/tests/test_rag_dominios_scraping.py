@@ -8,12 +8,19 @@ llaman a la red ni al LLM.
 from __future__ import annotations
 
 import asyncio
+import time
+
+import pytest
 
 import app.rag.web as web
 from app.rag.discover import (
     DOMINIOS_SIN_PORTADA,
     Seccion,
     _entradas,
+    buscar_secciones,
+    limpiar_cache_secciones,
+    obtener_secciones,
+    puntuar_seccion,
 )
 from app.rag.web import (
     _dominios_mencionados,
@@ -111,3 +118,147 @@ def test_las_secciones_del_dominio_mencionado_van_primero() -> None:
 
     assert resultados[0][0] == "https://www.sbs.gob.pe/tasas/"
     assert resultados[1][0] == "https://www.sunat.gob.pe/tasas/"
+
+
+# --- Emparejamiento por tema (título + ruta) --------------------------------
+
+
+def test_encuentra_la_seccion_por_el_tema_de_la_ruta() -> None:
+    # El menú de SBS dice «Promedio»; el tema está en la ruta.
+    seccion = Seccion(
+        titulo="Promedio",
+        url="https://www.sbs.gob.pe/estadisticas/tasa-de-interes/tasas-de-interes-promedio",
+    )
+    assert puntuar_seccion("tasas de interés SBS depósitos y créditos", seccion) >= 2.5
+    assert (
+        buscar_secciones(
+            "tasas de interés SBS depósitos y créditos", [seccion], maximo=1
+        )
+        != []
+    )
+
+
+def test_reconoce_el_plural_del_tema() -> None:
+    seccion = Seccion(
+        titulo="Promedio",
+        url="https://www.sbs.gob.pe/estadisticas/tasa-de-interes/tasas-de-interes-promedio",
+    )
+    # «tasas» (consulta) y «tasa» (ruta) son el mismo tema.
+    assert puntuar_seccion("tasa de interes", seccion) >= 2.5
+
+
+def test_una_sola_palabra_generica_no_hace_coincidir() -> None:
+    seccion = Seccion(
+        titulo="Índices y tasas",
+        url="https://www.sunat.gob.pe/indicestasas/index.html",
+    )
+    # Consulta de varias palabras que solo comparte «tasas»: no coincide.
+    assert puntuar_seccion("tasas de interés del sistema financiero", seccion) == 0.0
+    # Consulta de una sola palabra: sí coincide con su tema.
+    assert puntuar_seccion("tasas", seccion) >= 2.5
+
+
+# --- Rastreo en paralelo y en segundo plano ---------------------------------
+
+
+def test_el_rastreo_descarga_varias_paginas_en_paralelo() -> None:
+    from app.rag import discover
+
+    async def robots_permite(_url: str) -> bool:
+        return True
+
+    original_robots = discover._robots_permite
+    discover._robots_permite = robots_permite  # type: ignore[assignment]
+    concurrentes = 0
+    maximo_concurrentes = 0
+
+    async def fetch(_url: str) -> str | None:
+        nonlocal concurrentes, maximo_concurrentes
+        concurrentes += 1
+        maximo_concurrentes = max(maximo_concurrentes, concurrentes)
+        await asyncio.sleep(0.05)
+        concurrentes -= 1
+        return "<html><body><nav></nav></body></html>"
+
+    try:
+        asyncio.run(
+            discover.descubrir_secciones(
+                ("sunat.gob.pe", "sbs.gob.pe", "gob.pe", "mef.gob.pe"),
+                max_paginas=4,
+                max_profundidad=0,
+                fetch=fetch,
+            )
+        )
+    finally:
+        discover._robots_permite = original_robots  # type: ignore[assignment]
+
+    assert maximo_concurrentes > 1
+
+
+def test_el_rastreo_continua_si_el_llamador_se_cansa_de_esperar() -> None:
+    """Si el llamador agota su tiempo, el índice se cachea igual."""
+    from app.rag import discover
+
+    async def robots_permite(_url: str) -> bool:
+        return True
+
+    original_robots = discover._robots_permite
+    discover._robots_permite = robots_permite  # type: ignore[assignment]
+    llamadas = 0
+
+    async def fetch(_url: str) -> str | None:
+        nonlocal llamadas
+        llamadas += 1
+        await asyncio.sleep(0.2)
+        return "<html><body><nav></nav></body></html>"
+
+    async def escenario() -> None:
+        limpiar_cache_secciones()
+        try:
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(
+                    obtener_secciones(fetch=fetch), timeout=0.05
+                )
+            # El rastreo sigue en segundo plano: se espera a que termine.
+            for _ in range(50):
+                await asyncio.sleep(0.05)
+                if llamadas and discover._CACHE_SECCIONES:
+                    break
+            assert discover._CACHE_SECCIONES, "el índice debió quedar cacheado"
+        finally:
+            limpiar_cache_secciones()
+
+    try:
+        asyncio.run(escenario())
+    finally:
+        discover._robots_permite = original_robots  # type: ignore[assignment]
+
+
+def test_el_rastreo_respeta_el_tiempo_maximo() -> None:
+    from app.rag import discover
+
+    async def robots_permite(_url: str) -> bool:
+        return True
+
+    original_robots = discover._robots_permite
+    discover._robots_permite = robots_permite  # type: ignore[assignment]
+
+    async def fetch(_url: str) -> str | None:
+        await asyncio.sleep(0.2)
+        return "<html><body><nav></nav></body></html>"
+
+    inicio = time.monotonic()
+    try:
+        asyncio.run(
+            discover.descubrir_secciones(
+                ("sunat.gob.pe", "sbs.gob.pe", "gob.pe", "mef.gob.pe"),
+                max_paginas=10,
+                max_profundidad=1,
+                fetch=fetch,
+                tiempo_maximo=0.1,
+            )
+        )
+    finally:
+        discover._robots_permite = original_robots  # type: ignore[assignment]
+
+    assert time.monotonic() - inicio < 2.0

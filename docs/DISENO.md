@@ -554,6 +554,8 @@ Las URL que aparecen en el **texto de la respuesta principal** se renderizan com
 
 **Ampliación de dominios (diciembre 2026):** el mismo criterio de «cualquier página dentro del dominio es válida» se aplica a `sbs.gob.pe` y a `cdn.www.gob.pe` (almacén de documentos oficiales de `gob.pe`, con miles de PDF y adjuntos). El CDN no se rastrea como portada: sus archivos se descubren por los enlaces publicados en las páginas oficiales. El descubrimiento recorre la portada de cada dominio permitido y prioriza las secciones del dominio que la consulta menciona.
 
+**Descubrimiento de secciones (diciembre 2026):** el índice de secciones es la vía real hacia los dominios que los buscadores HTML sin API key no devuelven (para un robot, Bing, DuckDuckGo y Mojeek ignoran el operador `site:`). Por eso: se conserva el **menú completo** de cada portada (hasta 400 enlaces con texto por página y 4000 secciones), la similitud combina el **título y la ruta** de la sección (con reconocimiento de plural) y exige al menos dos palabras compartidas —una si la consulta es de una sola palabra— sin modificar el umbral de similitud. El rastreo se descarga en paralelo por tandas, respeta un tiempo máximo y, si el llamador agota su espera, **continúa en segundo plano** y deja el índice cacheado para la siguiente consulta.
+
 **Infraestructura nueva:** migraciones y tablas en Neon, más su mantenimiento supervisado. Usa la API, Auth0, Modal y Vercel existentes. **No requiere Redis, worker, almacenamiento de archivos ni servicios adicionales.**
 
 ### 9.3 Fase B — Evaluación, aprobación y panel

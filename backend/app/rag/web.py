@@ -271,6 +271,9 @@ UMBRAL_ENLACE_DIRECTO = 3.2
 UMBRAL_ENLACE_BUSQUEDA = 2.5
 # Margen para descubrir secciones de todos los dominios permitidos.
 TIEMPO_MAXIMO_DESCUBRIMIENTO = 18.0
+# Espera del índice de secciones dentro de la vía web (el rastreo sigue en
+# segundo plano si se agota, y queda cacheado para la siguiente consulta).
+TIEMPO_MAXIMO_INDICE_SECCIONES = 12.0
 
 _PALABRAS_ENLACE = {
     "enlace", "enlaces", "link", "links", "url", "urls",
@@ -857,7 +860,7 @@ async def _resultados_secciones(
     """
     try:
         secciones = await asyncio.wait_for(
-            obtener_secciones(), timeout=8.0
+            obtener_secciones(), timeout=TIEMPO_MAXIMO_INDICE_SECCIONES
         )
     except Exception:
         return []
