@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+!.env.modal.example
 .venv/
 __pycache__/
 *.pyc
@@ -24,7 +25,7 @@ muestras/
 # Corpus oficial: PDFs no versionados; el inventario se genera localmente
 corpus/oficial/
 
-# Artefactos temporales de despliegue/pruebas manuales (raíz)
+# Artefactos temporales de despliegue/pruebas manuales (raÃ­z)
 /chat_test.json
 /test_chat.json
 /check_*.py
@@ -35,4 +36,5 @@ corpus/oficial/
 /deploy_*.json
 /ingest_*.txt
 /*_logs*.txt
-!.env.modal.example
+/migrar_out.txt
+/deploy_out.txt

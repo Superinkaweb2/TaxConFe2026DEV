@@ -156,3 +156,131 @@ Esto se hace en tu PC (usa Ollama local para embeddings) y escribe en Neon.
 - **Cargas/cruces no funcionan:** esperado en demo (sin Redis/worker).
 - **Error de conexión BD:** revisa `DATABASE_URL_*` y `?ssl=require` en Neon.
 - **Modal CLI en Windows:** usa `$env:PYTHONIOENCODING="utf-8"`, redirige salida a archivo, espera 60s entre comandos.
+
+---
+
+## 7) Traspaso a las cuentas de la empresa (recrear todo en cuentas nuevas)
+
+> **Objetivo:** Que el gerente tenga todo en **sus propias cuentas** (GitHub, Neon, Modal, Auth0, Vercel), sin depender de las cuentas del desarrollador.
+>
+> **Principio clave:** Este proyecto es un **monorepo único** con:
+> - **Backend:** Python 3.11+ / FastAPI / SQLAlchemy async / Alembic / ARQ / pytest
+> - **Frontend:** Next.js 16 (App Router) / React 19 / Tailwind 4 / TypeScript
+>
+> **Las credenciales se entregan por canal privado (gestor de contraseñas, mensaje cifrado, reunión presencial). NUNCA en el repositorio, NUNCA en issues, NUNCA en chats.**
+
+### Orden recomendado (dependencias entre servicios)
+
+```
+1. GitHub (repo)          ← base: todo lo demás clona/importa de aquí
+2. Neon (BD)              ← Modal y scripts de ingesta necesitan BD lista
+3. Modal (API + GPU)      ← Vercel necesita URL de la API; Auth0 necesita callback de Vercel
+4. Auth0 (Login)          ← Vercel y Modal necesitan credenciales Auth0
+5. Vercel (Frontend)      ← última: importa repo, configura env vars, deploy
+```
+
+---
+
+### 1. GitHub — Repositorio `main` en la organización de la empresa
+
+| Paso | Acción |
+|------|--------|
+| 1.1 | Crear organización o cuenta personal en GitHub para la empresa (ej. `Superinkaweb2`). |
+| 1.2 | Crear repo **vacío** llamado `TaxConFe2026DEV` (o el nombre que elijan). **No** inicializar con README/license/.gitignore. |
+| 1.3 | En la PC del desarrollador, agregar remote `empresa` apuntando al nuevo repo:<br>`git remote add empresa https://github.com/Superinkaweb2/TaxConFe2026DEV.git` |
+| 1.4 | Pushear la rama `main` desde el repo actual:<br>`git push empresa master:main` (o usar `backend\scripts\subir_todo.bat` que ya hace esto). |
+| 1.5 | **Verificar:** Entrar a GitHub → repo `TaxConFe2026DEV` → rama `main` → ver código completo. |
+| 1.6 | (Opcional) Configurar branch protection en `main`: requerir PR, checks, etc. |
+
+> **Nota:** El repo del desarrollador (`origin` = `enriquedlg005dev-ops/tax-con-fe`) sigue existiendo y conectado a Vercel. El repo de la empresa es una **copia independiente**; los dos remotes conviven. `subir_todo.bat` actualiza ambos.
+
+---
+
+### 2. Neon — Proyecto PostgreSQL nuevo
+
+| Paso | Acción |
+|------|--------|
+| 2.1 | Crear cuenta en [neon.tech](https://neon.tech) con email de la empresa. |
+| 2.2 | Crear **Proyecto nuevo** (nombre sugerido: `tax-con-fe-prod`). Región cercana (ej. `aws-us-east-1`). |
+| 2.3 | En el proyecto, ir a **Branches** → `main` → **Connection details** → copiar **Host** (ej. `ep-xxx.us-east-1.aws.neon.tech`). |
+| 2.4 | Crear **3 roles** (usuario/contraseña) en Neon Dashboard → **Roles**:<br>• `chullpi_owner` (dueño, para migraciones)<br>• `chullpi_app` (app, sin BYPASSRLS)<br>• `chullpi_rag` (RAG, solo lectura + INSERT auditoría)<br>**Importante:** Las migraciones (`alembic`) crean los roles y políticas RLS automáticamente si se usa `DATABASE_URL_OWNER` del dueño. |
+| 2.5 | Construir las 3 cadenas de conexión (formato SQLAlchemy async):<br>`postgresql+asyncpg://USER:PASSWORD@HOST/neondb?ssl=require`<br>• `DATABASE_URL_OWNER` → usuario `chullpi_owner`<br>• `DATABASE_URL_APP` → usuario `chullpi_app`<br>• `DATABASE_URL_RAG` → usuario `chullpi_rag` |
+| 2.6 | **Verificar conectividad local:** En PC con `.env` temporal, `alembic current` debe conectar sin error. |
+| 2.7 | **Aplicar migraciones:** Desde la PC (usa `DATABASE_URL_OWNER` de Neon):<br>`backend\scripts\ingestar_neon.bat` → el script pide la URL, hace `alembic upgrade head`, seed, y ingesta corpus.<br>O manual:<br>`$env:DATABASE_URL_OWNER="postgresql+asyncpg://chullpi_owner:...@HOST/neondb?ssl=require"`<br>`alembic upgrade head`<br>`python scripts/seed.py` |
+| 2.8 | **Verificar:** En Neon Dashboard → **Tables** → ver `empresa`, `usuario`, `fuente_normativa`, `fuente_chunk`, etc. `fuente_chunk` debe tener filas (> 0). |
+
+---
+
+### 3. Modal — Cuenta, secret y deploy
+
+| Paso | Acción |
+|------|--------|
+| 3.1 | Crear cuenta en [modal.com](https://modal.com) con email de la empresa. |
+| 3.2 | Instalar Modal CLI y autenticar:<br>`pip install modal`<br>`modal token new` (abre browser, autoriza). |
+| 3.3 | En Modal Dashboard → **Secrets** → **Create Secret** → Nombre: `chullpi-env`.<br>**Copiar TODAS las variables de la tabla §1A de este doc** (valores reales de la empresa, no los ejemplos).<br>**Mínimo obligatorio:** `DATABASE_URL_OWNER`, `DATABASE_URL_APP`, `DATABASE_URL_RAG`, `JWT_SECRET`, `CORS_ORIGINS` (URL Vercel), `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `SUPERADMIN_EMAILS`, `LLM_PROVIDER=modal`, `LLM_MODEL`, `EMBED_PROVIDER=modal`, `EMBED_MODEL`, `LLM_NUM_CTX=8192`, `WEB_RETRIEVAL_ENABLED=true`, `SITIOS_PERMITIDOS_PATH=/root/corpus/sitios_permitidos.yaml`. |
+| 3.4 | Desde la raíz del repo (PC del desarrollador o CI):<br>`$env:PYTHONIOENCODING="utf-8"`<br>`backend/.venv/Scripts/modal.exe deploy modal_app.py > deploy_out.txt 2>&1`<br>**Esperar ~60 segundos.** |
+| 3.5 | Revisar `deploy_out.txt`: debe mostrar `Created web function: api` y la **URL pública** (ej. `https://tax-con-fe--api.modal.run`). |
+| 3.6 | **Si hay migraciones nuevas** (o primera vez):<br>`backend/.venv/Scripts/modal.exe run modal_app.py::migrar > migrar_out.txt 2>&1`<br>Revisar `migrar_out.txt`: debe terminar sin error y mostrar seed + superadmin creados. |
+| 3.7 | **Verificar:** Abrir `https://TU-API.modal.run/health` → `{"ok": true}`. Abrir `https://TU-API.modal.run/docs` → Swagger UI. |
+
+> **Nombres fijos (NO cambiar):** App `tax-con-fe`, función web `api`, clase `Llm`. Cambiarlos rompe la URL y el frontend.
+
+---
+
+### 4. Auth0 — Aplicación SPA para la empresa
+
+| Paso | Acción |
+|------|--------|
+| 4.1 | Crear cuenta/tenant en [auth0.com](https://auth0.com) con email de la empresa (ej. `empresa.us.auth0.com`). |
+| 4.2 | **Applications → Create Application** → Nombre: `Tax con Fe` → Tipo: **Single Page Application**. |
+| 4.3 | **Settings → Basic Information** → copiar **Domain** y **Client ID**. |
+| 4.4 | **Settings → Application URIs** (usar URL real de Vercel del paso 5):<br>• Allowed Callback URLs: `https://TU-FRONTEND.vercel.app/auth0-callback`<br>• Allowed Logout URLs: `https://TU-FRONTEND.vercel.app`<br>• Allowed Web Origins: `https://TU-FRONTEND.vercel.app` |
+| 4.5 | **Settings → Advanced Settings → OAuth** → **Token Endpoint Authentication Method**: `None` (PKCE para SPA). |
+| 4.6 | **Conceder acceso a usuarios:** En **User Management → Users**, crear/importar usuarios de la empresa. El backend valida que el email exista en usuario local + membresía (ver `SUPERADMIN_EMAILS` en Modal). |
+| 4.7 | **Verificar:** En Modal secret `chullpi-env`, actualizar `AUTH0_DOMAIN` y `AUTH0_CLIENT_ID` con los valores nuevos. Redeploy Modal (paso 3.4). |
+
+---
+
+### 5. Vercel — Frontend Next.js
+
+| Paso | Acción |
+|------|--------|
+| 5.1 | Crear cuenta en [vercel.com](https://vercel.com) con email de la empresa (o usar cuenta existente). |
+| 5.2 | **Add New Project → Import Git Repository** → Seleccionar repo `Superinkaweb2/TaxConFe2026DEV` (rama `main`). |
+| 5.3 | **Configure Project:**<br>• Framework Preset: **Next.js** (auto-detecta)<br>• Root Directory: **`frontend`**<br>• Build Command: `npm run build` (default)<br>• Output Directory: `.next` (default) |
+| 5.4 | **Environment Variables** (Project → Settings → Environment Variables):<br>• `NEXT_PUBLIC_API_URL` = URL de Modal API del paso 3.5 (ej. `https://tax-con-fe--api.modal.run`) **sin barra final**<br>• `NEXT_PUBLIC_AUTH0_DOMAIN` = Domain de Auth0 del paso 4.3 (ej. `empresa.us.auth0.com`)<br>• `NEXT_PUBLIC_AUTH0_CLIENT_ID` = Client ID de Auth0 del paso 4.3<br>• `NEXT_PUBLIC_AUTH0_AUDIENCE` = (opcional, vacío si no se usa) |
+| 5.5 | **Deploy**. Esperar a que termine el build. |
+| 5.6 | **Verificar:** Abrir URL de Vercel (ej. `https://tax-con-fe.vercel.app`).<br>• Debe redirigir a `/login` → botón "Iniciar sesión con Auth0".<br>• Login → `/empresas` → ver lista (9 empresas semilla).<br>• Entrar a una → `/asistente` → esperar calentamiento GPU → preguntar "¿Qué es el IGV?" → respuesta con citas `[F1]`. |
+| 5.7 | **Actualizar Auth0 y Modal con la URL final de Vercel:**<br>• Auth0 → Allowed Callback/Logout/Origins → poner URL real de Vercel.<br>• Modal secret `chullpi-env` → `CORS_ORIGINS` = URL real de Vercel.<br>• Redeploy Modal (paso 3.4). |
+
+---
+
+### 6. Comprobación final end-to-end
+
+| Check | Cómo verificar |
+|-------|----------------|
+| **Frontend carga** | Abre `https://TU-FRONTEND.vercel.app` → ve login Auth0. |
+| **Login funciona** | Inicia sesión con usuario de Auth0 → llega a `/empresas` → ve 9 empresas. |
+| **API responde** | En Swagger (`https://TU-API.modal.run/docs`) → `GET /health` → `{"ok": true}`. |
+| **Asistente responde** | En `/empresas/1/asistente` → pregunta "¿Cómo funciona el régimen de retenciones del IGV?" → respuesta con citas `[F1]`, etiqueta "Fuente web · no verificada" si aplica. |
+| **CORS OK** | En DevTools → Network → request a `/chat` → status 200, sin error CORS. |
+| **Cargas/cruces limitadas** | En `/empresas/1/cargas` → debe verse mensaje "Demo sin worker: cargas no disponibles". |
+| **Push redeploya** | `git push origin master` → Vercel redeploya frontend automáticamente. |
+
+---
+
+### Entrega de credenciales al gerente
+
+| Qué entregar | Cómo |
+|--------------|------|
+| `DATABASE_URL_OWNER`, `DATABASE_URL_APP`, `DATABASE_URL_RAG` | Canal privado (Bitwarden, 1Password, señal, reunión) |
+| `JWT_SECRET` (string aleatorio largo) | Canal privado |
+| `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID` | Canal privado |
+| `SUPERADMIN_EMAILS` (correos admin de la empresa) | Canal privado |
+| Modal token / acceso a cuenta | Invitación a la organización Modal o credenciales |
+| Neon acceso a proyecto | Invitación a la organización Neon o credenciales |
+| Auth0 acceso a tenant | Invitación a la organización Auth0 o credenciales |
+| Vercel acceso a proyecto | Invitación a la organización Vercel o credenciales |
+| GitHub acceso a repo `TaxConFe2026DEV` | Invitación a la organización GitHub |
+
+> **NUNCA** escribir nada de lo anterior en `.env`, `.env.modal`, issues, PRs, chats, emails sin cifrar, ni en el repositorio.
