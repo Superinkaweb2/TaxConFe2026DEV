@@ -520,11 +520,11 @@ El ciclo general es `borrador/pendiente → aprobado o rechazado → publicado`,
 
 **Semántica provisional v0 de los botones.** Puede implementarse detrás de un indicador de configuración, de modo que la definición definitiva pueda sustituirla sin rehacer el flujo. Es no destructiva y mantiene la bitácora append-only:
 
-- **Guardar/Cargar:** expresa el visto bueno del especialista a la respuesta y la envía a revisión del supervisor. El gerente utilizó «cargar»; todavía no se sabe si es sinónimo de «guardar» o una acción distinta.
+- **Guardar/Cargar:** expresa el visto bueno del especialista a la respuesta y la envía a revisión del supervisor. El gerente utilizó «cargar»; todavía no se sabe si es sinónimo de «guardar» o una acción distinta. Mientras esa diferencia no se confirme, la interfaz muestra **un solo botón (Guardar)** para no duplicar la misma acción; la API sigue aceptando ambos valores y conserva la etiqueta original en la bitácora.
 - **Borrar:** desaprueba la respuesta mediante borrado lógico, nunca físico. Se conservan la respuesta, su historia y la bitácora.
 - **Corregir:** indica que la respuesta va por buen camino, pero no es la correcta. El especialista escribe la versión correcta y la envía a revisión, conservando la versión anterior y su relación con la nueva.
 
-El especialista nunca aprueba su propio trabajo. La semántica v0 no publica conocimiento por sí sola: toda respuesta o corrección útil en futuras consultas requiere la revisión ya definida.
+El supervisor/revisor no evalúa respuestas en el chat: su única vía es el panel, donde **aproba o rechaza** cada propuesta (con comentario). El especialista nunca aprueba su propio trabajo. La semántica v0 no publica conocimiento por sí sola: toda respuesta o corrección útil en futuras consultas requiere la revisión ya definida.
 
 > **Pendiente de confirmar con el gerente el lunes:** significado definitivo de **Guardar/Cargar**, **Borrar** y **Corregir**, incluido si Guardar y Cargar son sinónimos. También quedan pendientes la posibilidad de que el cliente suba archivos, el límite final de tamaño y el alcance de «entrena cualitativamente la IA con los resultados». Hasta esa confirmación, solo rige la semántica provisional v0 anterior, configurable y no destructiva.
 

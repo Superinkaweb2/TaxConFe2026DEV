@@ -12,7 +12,11 @@ import {
 import { clearToken, getToken } from "@/lib/auth";
 import { useRouter } from "next/navigation";
 
-const BOTONES: AccionEvaluacion[] = ["guardar", "cargar", "borrar", "corregir"];
+// Semántica provisional v0: «Guardar» y «Cargar» expresan lo mismo (visto
+// bueno del especialista y envío a revisión) y su diferencia definitiva sigue
+// pendiente de confirmación. Por ahora la UI muestra un solo botón para no
+// duplicar la misma acción; la API sigue aceptando ambos valores.
+const BOTONES: AccionEvaluacion[] = ["guardar", "borrar", "corregir"];
 
 type Props = {
   empresaId: string;
@@ -116,7 +120,7 @@ export function AccionesEvaluacion({
     >
       <p className="text-xs text-zinc-600">
         Evaluación del especialista · semántica provisional {versionSemantica}.
-        Guardar/Cargar envía a revisión, Borrar desaprueba con borrado lógico y
+        Guardar envía a revisión, Borrar desaprueba con borrado lógico y
         Corregir conserva la versión anterior.
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
