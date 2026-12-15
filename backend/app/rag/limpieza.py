@@ -21,6 +21,8 @@ class _Unidad:
 _MARCADORES_LISTA = {"-", "•", "*"}
 _ETIQUETAS_NAVEGACION = {
     "pasar al contenido principal",
+    "saltar al contenido principal",
+    "saltar a contenido principal",
     "menu top",
     "main navigation",
     "navegacion principal",
