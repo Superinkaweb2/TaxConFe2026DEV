@@ -159,6 +159,7 @@ class Llm:
         self._calentar_modelos()
 
     def _calentar_modelos(self) -> None:
+        import os
         import requests
 
         # Embeddings cortos; nomic-embed-text solo soporta 2048 de contexto.
@@ -174,6 +175,9 @@ class Llm:
         ).raise_for_status()
 
         # Chat con ~600 tokens y respuesta corta, con el num_ctx de producción.
+        # Usa LLM_NUM_CTX (por defecto 8192) para que warmup y chat usen EXACTAMENTE
+        # el mismo num_ctx y Ollama no recargue el modelo en la primera pregunta.
+        num_ctx = int(os.environ.get("LLM_NUM_CTX", "8192"))
         texto = "Texto de calentamiento para cargar el modelo en memoria. " * 45
         requests.post(
             "http://127.0.0.1:11434/api/chat",
@@ -185,7 +189,7 @@ class Llm:
                 "keep_alive": "10m",
                 "options": {
                     "temperature": 0,
-                    "num_ctx": 4096,
+                    "num_ctx": num_ctx,
                     "num_predict": 8,
                 },
             },
@@ -204,11 +208,16 @@ class Llm:
         messages: list[dict],
         schema: dict | None = None,
         think: bool = False,
-        num_ctx: int = 4096,
+        num_ctx: int | None = None,
         timeout_seconds: float = 120.0,
     ) -> dict:
+        import os
         import requests
 
+        # Usa LLM_NUM_CTX (por defecto 8192) si no se pasa explícitamente.
+        # Esto asegura que warmup y chat usen EXACTAMENTE el mismo num_ctx.
+        if num_ctx is None:
+            num_ctx = int(os.environ.get("LLM_NUM_CTX", "8192"))
         payload: dict = {
             "model": self.model,
             "messages": messages,

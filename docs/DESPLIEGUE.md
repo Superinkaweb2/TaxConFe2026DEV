@@ -60,7 +60,7 @@ Crear/actualizar en Modal (Dashboard → Secrets → `chullpi-env`) con **estos 
 | `EMBED_MODEL` | `nomic-embed-text` |
 | `LLM_TIMEOUT_SECONDS` | `120` |
 | `LLM_THINK` | `false` |
-| `LLM_NUM_CTX` | `4096` |
+| `LLM_NUM_CTX` | `8192` |
 | `RAG_INCLUIR_PRUEBA` | `true` |
 | `WEB_RETRIEVAL_ENABLED` | `true` (consulta web oficial en todas las preguntas) |
 | `WEB_SEARCH_PROVIDER` | `auto` (gob.pe primero; Bing solo como último respaldo) |

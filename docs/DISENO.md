@@ -342,7 +342,7 @@ En producción con modelo comercial: solo cambian las variables de entorno, más
 - Un solo modelo cargado a la vez: `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_KEEP_ALIVE=2m`.
 - `qwen2.5:3b` (cuantizado Q4, \~2 GB) para generación; `nomic-embed-text` (\~300 MB) para embeddings. No cargar ambos al mismo tiempo: la ingesta de embeddings se hace por lotes aparte del chat.
 - Postgres con `shared_buffers=256MB`, Redis sin persistencia en desarrollo. Presupuesto total aproximado: Postgres \~0.6 GB + Redis \~0.1 GB + Ollama \~2.5 GB + API/worker \~0.8 GB.
-- Contexto del LLM limitado a 4096 tokens (`num_ctx`).
+- Contexto del LLM limitado a 8192 tokens (`num_ctx`).
 
 ## 4. Plan día por día (7 días)
 

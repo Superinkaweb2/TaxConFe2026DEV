@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     llm_json_mode: bool = True
     # Ollama/qwen3: thinking desactivado por defecto para no romper JSON estructurado.
     llm_think: bool = False
-    llm_num_ctx: int = 4096
+    llm_num_ctx: int = 8192
     embed_provider: str = "ollama"
     embed_model: str = ""
     ollama_url: str = "http://localhost:11434"
