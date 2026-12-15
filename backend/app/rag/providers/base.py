@@ -39,6 +39,12 @@ class ProveedorRespuestaInvalidaError(ProveedorError):
     tipo_error = "respuesta_invalida"
 
 
+class ProveedorContextoExcedidoError(ProveedorError):
+    """El prompt no cabe en la ventana de contexto configurada."""
+
+    tipo_error = "contexto_excedido"
+
+
 class LLMProvider(Protocol):
     model: str
 

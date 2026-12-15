@@ -1,6 +1,7 @@
 """Servicio RAG: recupera corpus y web, genera, valida o responde extractivo."""
 
 import asyncio
+import math
 import re
 from dataclasses import dataclass, replace
 from datetime import date
@@ -15,6 +16,7 @@ from app.rag.providers import crear_embedding_provider, crear_llm_provider
 from app.rag.providers.base import (
     EmbeddingProvider,
     LLMProvider,
+    ProveedorContextoExcedidoError,
     ProveedorNoDisponibleError,
     ProveedorRespuestaInvalidaError,
     ProveedorTimeoutError,
@@ -44,6 +46,8 @@ TIEMPO_MAXIMO_WEB_SEGUNDOS = 25.0
 # Incluye reintentos de generación/validación. Junto con los 25 s de web en
 # paralelo, el peor camino controlado queda en 115 s, por debajo de 150 s.
 TIEMPO_MAXIMO_GENERACION_SEGUNDOS = 90.0
+CARACTERES_POR_TOKEN = 3.5
+FRACCION_MAXIMA_CONTEXTO = 0.75
 
 
 @dataclass(frozen=True)
@@ -300,6 +304,19 @@ def _limpiar_corpus_para_contexto(
     return limpios
 
 
+def _es_consulta_corpus_primero(pregunta: str) -> bool:
+    """Normas y conceptos se apoyan primero en el corpus verificado."""
+    texto = normalizar(pregunta)
+    return bool(
+        re.search(
+            r"\b(?:como funciona|que es|que son|quienes estan obligados|"
+            r"quien esta obligado|en que consiste|concepto|definicion|norma|ley|"
+            r"decreto|articulo|informe|oficio|rtf|resolucion|casacion|regimen)\b",
+            texto,
+        )
+    )
+
+
 def _combinar_recuperaciones(
     corpus: Recuperacion,
     web: Recuperacion | None,
@@ -321,6 +338,9 @@ def _combinar_recuperaciones(
         # La web vigente tiene prioridad, pero se reservan dos espacios para
         # normas del corpus cuando ambas fuentes tienen mucha evidencia.
         ordenados = remotos[:6] + locales[:2] + remotos[6:] + locales[2:]
+    elif _es_consulta_corpus_primero(pregunta):
+        # En conceptos y normas, ninguna fuente web se coloca sobre el corpus.
+        ordenados = locales + remotos[:2]
     else:
         # Intercalado: con evidencia suficiente, cuatro corpus + cuatro web.
         ordenados = []
@@ -346,7 +366,73 @@ def _combinar_recuperaciones(
     return Recuperacion(seleccionados, conflicto=conflicto), temporal
 
 
-async def _responder_con_fragmentos(
+def _reasignar_ids(fragmentos: list[Fragmento]) -> list[Fragmento]:
+    return [
+        replace(fragmento, fragmento_id=f"F{indice}")
+        for indice, fragmento in enumerate(fragmentos, 1)
+    ]
+
+
+def estimar_tokens(*textos: str) -> int:
+    """Estimación conservadora y determinista: 3,5 caracteres por token."""
+    return math.ceil(sum(len(texto) for texto in textos) / CARACTERES_POR_TOKEN)
+
+
+def _tokens_prompt_y_respuesta(
+    pregunta: str,
+    fragmentos: list[Fragmento],
+    conflicto: bool,
+    fecha: date,
+    temporal: bool,
+    max_tokens_respuesta: int,
+) -> int:
+    system, user = construir_prompt(
+        pregunta,
+        fragmentos,
+        conflicto,
+        fecha_referencia=fecha,
+        temporal=temporal,
+    )
+    return estimar_tokens(system, user) + max_tokens_respuesta
+
+
+def recortar_fragmentos_al_presupuesto(
+    pregunta: str,
+    fragmentos: list[Fragmento],
+    conflicto: bool,
+    fecha: date,
+    temporal: bool,
+    *,
+    num_ctx: int | None = None,
+    max_tokens_respuesta: int | None = None,
+) -> list[Fragmento]:
+    """Retira los fragmentos de menor score hasta usar menos del 75 % del contexto."""
+    contexto = settings.llm_num_ctx if num_ctx is None else num_ctx
+    respuesta = (
+        settings.llm_max_tokens
+        if max_tokens_respuesta is None
+        else max_tokens_respuesta
+    )
+    limite = contexto * FRACCION_MAXIMA_CONTEXTO
+    actuales = _reasignar_ids(list(fragmentos))
+    while actuales and _tokens_prompt_y_respuesta(
+        pregunta,
+        actuales,
+        conflicto,
+        fecha,
+        temporal,
+        respuesta,
+    ) >= limite:
+        peor = min(
+            range(len(actuales)),
+            key=lambda indice: (actuales[indice].score, -indice),
+        )
+        actuales.pop(peor)
+        actuales = _reasignar_ids(actuales)
+    return actuales
+
+
+async def _generar_y_validar(
     pregunta: str,
     fragmentos: list[Fragmento],
     conflicto: bool,
@@ -404,6 +490,50 @@ async def _responder_con_fragmentos(
 
     # Nunca se devuelve el último texto inválido ni sus supuestas citas.
     return _extractivo(fragmentos, "VALIDACION_FALLIDA", conflicto)
+
+
+async def _responder_con_fragmentos(
+    pregunta: str,
+    fragmentos: list[Fragmento],
+    conflicto: bool,
+    llm: LLMProvider,
+    fecha: date,
+    temporal: bool,
+) -> dict:
+    """Aplica presupuesto y reintenta una sola vez ante contexto excedido."""
+    fragmentos = recortar_fragmentos_al_presupuesto(
+        pregunta,
+        fragmentos,
+        conflicto,
+        fecha,
+        temporal,
+    )
+    if not fragmentos:
+        return _abstencion("EVIDENCIA_BAJA")
+
+    try:
+        return await _generar_y_validar(
+            pregunta,
+            fragmentos,
+            conflicto,
+            llm,
+            fecha,
+            temporal,
+        )
+    except ProveedorContextoExcedidoError:
+        reducidos = _reasignar_ids(fragmentos[: max(1, len(fragmentos) // 2)])
+
+    try:
+        return await _generar_y_validar(
+            pregunta,
+            reducidos,
+            conflicto,
+            llm,
+            fecha,
+            temporal,
+        )
+    except ProveedorContextoExcedidoError:
+        return _extractivo(reducidos, "CONTEXTO_EXCEDIDO", conflicto)
 
 
 def _respuesta_confirmacion(normalizacion: Normalizacion) -> dict:

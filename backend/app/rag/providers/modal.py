@@ -11,6 +11,7 @@ import json
 from typing import Any
 
 from app.rag.providers.base import (
+    ProveedorContextoExcedidoError,
     ProveedorNoDisponibleError,
     ProveedorRespuestaInvalidaError,
     ProveedorTimeoutError,
@@ -44,9 +45,19 @@ def _extraer_json(texto: str) -> dict[str, Any]:
     return valor
 
 
-def _clasificar_error(exc: Exception) -> ProveedorNoDisponibleError | ProveedorTimeoutError:
+def _clasificar_error(
+    exc: Exception,
+) -> (
+    ProveedorNoDisponibleError
+    | ProveedorTimeoutError
+    | ProveedorContextoExcedidoError
+):
     nombre = type(exc).__name__.lower()
     mensaje = str(exc).lower()
+    if "exceeds the available context size" in mensaje:
+        return ProveedorContextoExcedidoError(
+            "Ollama en Modal informó que el prompt excede el contexto disponible."
+        )
     if "timeout" in nombre or "timeout" in mensaje or "timed out" in mensaje:
         return ProveedorTimeoutError("El proveedor Modal agotó el tiempo de espera.")
     return ProveedorNoDisponibleError(
@@ -117,14 +128,21 @@ class ModalLLMProvider:
                     timeout_seconds=self.timeout_seconds,
                 )
                 break
-            except (ProveedorTimeoutError, ProveedorRespuestaInvalidaError):
+            except (
+                ProveedorTimeoutError,
+                ProveedorRespuestaInvalidaError,
+                ProveedorContextoExcedidoError,
+            ):
                 raise
             except ProveedorNoDisponibleError:
                 if intento == 1:
                     raise
             except Exception as exc:
                 error = _clasificar_error(exc)
-                if isinstance(error, ProveedorTimeoutError) or intento == 1:
+                if isinstance(
+                    error,
+                    (ProveedorTimeoutError, ProveedorContextoExcedidoError),
+                ) or intento == 1:
                     raise error from exc
             # Un RemoteError inmediato puede coincidir con el reciclaje de un
             # contenedor. Solo un reintento; después el servicio usa extractivo.

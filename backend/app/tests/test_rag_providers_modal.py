@@ -4,10 +4,43 @@ import asyncio
 import sys
 import types
 
+import httpx
+import pytest
+
 from app.api.rag import calentar_asistente
-from app.rag.providers.base import quitar_bloques_think
-from app.rag.providers.modal import ModalLLMProvider, _extraer_json
+from app.rag.providers.base import (
+    ProveedorContextoExcedidoError,
+    quitar_bloques_think,
+)
+from app.rag.providers.modal import ModalLLMProvider, _clasificar_error, _extraer_json
 from app.rag.providers.ollama import OllamaLLMProvider
+
+
+def test_ollama_clasifica_400_de_contexto_excedido() -> None:
+    class Cliente:
+        async def post(self, *_args, **_kwargs) -> httpx.Response:
+            return httpx.Response(
+                400,
+                request=httpx.Request("POST", "http://localhost/api/chat"),
+                json={
+                    "error": (
+                        "request (4445 tokens) exceeds the available context "
+                        "size (4096 tokens)"
+                    )
+                },
+            )
+
+    proveedor = OllamaLLMProvider("http://localhost:11434", "modelo")
+    with pytest.raises(ProveedorContextoExcedidoError):
+        asyncio.run(proveedor._pedir(Cliente(), {}, "prueba"))
+
+
+def test_modal_clasifica_error_remoto_de_contexto() -> None:
+    error = _clasificar_error(
+        RuntimeError("HTTP 400: exceeds the available context size")
+    )
+
+    assert isinstance(error, ProveedorContextoExcedidoError)
 
 
 def test_quitar_bloques_think_y_extraer_json() -> None:

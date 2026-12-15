@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from app.rag.providers.base import (
+    ProveedorContextoExcedidoError,
     ProveedorNoDisponibleError,
     ProveedorRespuestaInvalidaError,
     ProveedorTimeoutError,
@@ -113,6 +114,11 @@ class OllamaLLMProvider:
                 status=status,
                 detalle=f"HTTP {status}: {exc.response.text[:200]}",
             )
+            mensaje = exc.response.text.lower()
+            if status == 400 and "exceeds the available context size" in mensaje:
+                raise ProveedorContextoExcedidoError(
+                    "Ollama informó que el prompt excede el contexto disponible."
+                ) from exc
             raise ProveedorNoDisponibleError(
                 f"Ollama respondió HTTP {status}."
             ) from exc
