@@ -83,7 +83,7 @@ async def _auditar_consulta(
     pregunta: str,
     resultado: dict,
     modelo: str,
-) -> None:
+) -> UUID:
     """Inserta consulta y bitácora con el rol RAG y la misma transacción."""
     consulta_id = uuid4()
     chunk_ids = [
@@ -170,6 +170,7 @@ async def _auditar_consulta(
                     "ip": ip,
                 },
             )
+    return consulta_id
 
 
 @router.post("/empresas/{empresa_id}/chat")
@@ -187,7 +188,7 @@ async def consultar_chat(
         proveedores,
         rag_engine,
     )
-    await _auditar_consulta(
+    consulta_id = await _auditar_consulta(
         request,
         user,
         empresa_id,
@@ -195,7 +196,7 @@ async def consultar_chat(
         resultado,
         proveedores.llm.model,
     )
-    return resultado
+    return {**resultado, "consulta_ia_id": str(consulta_id)}
 
 
 @router.post("/asistente/calentar")

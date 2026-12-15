@@ -6,6 +6,7 @@ from app.api.auth import router as auth_router
 from app.api.cargas import router as cargas_router
 from app.api.empresa_usuarios import router as empresa_usuarios_router
 from app.api.empresas import router as empresas_router
+from app.api.evaluaciones import router as evaluaciones_router
 from app.api.rag import router as rag_router
 from app.api.superadmin import router as superadmin_router
 from app.core.config import settings
@@ -36,6 +37,7 @@ app.include_router(empresa_usuarios_router)
 app.include_router(alertas_router)
 app.include_router(cargas_router)
 app.include_router(rag_router)
+app.include_router(evaluaciones_router)
 app.include_router(superadmin_router)
 
 

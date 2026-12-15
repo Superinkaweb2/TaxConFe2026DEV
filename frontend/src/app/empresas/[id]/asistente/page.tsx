@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 
+import { AccionesEvaluacion } from "@/components/AccionesEvaluacion";
 import { BrandText } from "@/components/BrandText";
 import { LogoutButton } from "@/components/LogoutButton";
 import { apiFetch } from "@/lib/api";
@@ -25,6 +26,7 @@ import {
   textoMotivoModo,
 } from "@/lib/asistente";
 import { clearToken, getToken } from "@/lib/auth";
+import { esEspecialista } from "@/lib/evaluaciones";
 import {
   citasDisponibles,
   numeroDeFragmento,
@@ -233,10 +235,14 @@ function RespuestaCard({
   respuesta,
   onConfirmarConsulta,
   consultando = false,
+  evaluable = false,
+  empresaId = "",
 }: {
   respuesta: RespuestaAsistente;
   onConfirmarConsulta?: (texto: string) => void;
   consultando?: boolean;
+  evaluable?: boolean;
+  empresaId?: string;
 }) {
   const citasRef = useRef<HTMLDetailsElement | null>(null);
   const citas = Array.isArray(respuesta.citas) ? respuesta.citas : [];
@@ -421,6 +427,13 @@ function RespuestaCard({
           </ul>
         </details>
       ) : null}
+
+      {evaluable ? (
+        <AccionesEvaluacion
+          empresaId={empresaId}
+          consultaId={respuesta.consulta_ia_id}
+        />
+      ) : null}
     </article>
   );
 }
@@ -540,6 +553,7 @@ function AsistentePanel() {
 
   const puedeUsar =
     empresa !== null && puedeUsarAsistente(empresa.roles);
+  const puedeEvaluar = empresa !== null && esEspecialista(empresa.roles);
 
   function nuevoId(): string {
     secuenciaRef.current += 1;
@@ -990,6 +1004,8 @@ function AsistentePanel() {
                   respuesta={mensaje.respuesta}
                   onConfirmarConsulta={(texto) => void consultar(texto)}
                   consultando={enviando}
+                  evaluable={puedeEvaluar}
+                  empresaId={empresaId}
                 />
               );
             }

@@ -104,6 +104,11 @@ class Settings(BaseSettings):
     # vocabulario tributario cerrado y con un umbral alto.
     normalizacion_umbral_similitud: float = 0.86
 
+    # Evaluación de respuestas (T7.B, v0). Permite cambiar la semántica sin
+    # rehacer el flujo; la definición definitiva del gerente sigue pendiente.
+    evaluacion_habilitada: bool = True
+    evaluacion_semantica_version: str = "v0"
+
     # Solo para verificación manual de la UI con LLM_PROVIDER=fake.
     fake_llm_guion_file: str = ""
     fake_llm_delay_seconds: float = 0.0

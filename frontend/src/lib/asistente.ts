@@ -47,6 +47,7 @@ export type NormalizacionConsulta = {
 };
 
 export type RespuestaAsistente = {
+  consulta_ia_id?: string | null;
   respuesta: string;
   citas: CitaAsistente[];
   conflicto: boolean;

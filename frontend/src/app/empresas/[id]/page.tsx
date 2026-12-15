@@ -19,6 +19,7 @@ import {
 } from "@/lib/alertas";
 import { puedeUsarAsistente } from "@/lib/asistente";
 import { clearToken, getToken } from "@/lib/auth";
+import { esSupervisor } from "@/lib/evaluaciones";
 
 type Empresa = {
   id: string;
@@ -177,6 +178,8 @@ function EmpresaPanel() {
   const verAlertas = empresa !== null && puedeVerAlertas(empresa.roles);
   const verAsistente =
     empresa !== null && puedeUsarAsistente(empresa.roles);
+  const verEvaluaciones =
+    empresa !== null && esSupervisor(empresa.roles);
 
   useEffect(() => {
     let cancelado = false;
@@ -442,6 +445,15 @@ function EmpresaPanel() {
             className="flex items-center justify-center rounded-2xl border border-zinc-300 bg-white px-6 py-4 text-base font-semibold text-zinc-950 transition hover:bg-zinc-100"
           >
             Asistente
+          </Link>
+        ) : null}
+        {verEvaluaciones ? (
+          <Link
+            href={`/empresas/${empresaId}/evaluaciones`}
+            data-testid="enlace-evaluaciones"
+            className="flex items-center justify-center rounded-2xl border border-zinc-300 bg-white px-6 py-4 text-base font-semibold text-zinc-950 transition hover:bg-zinc-100"
+          >
+            Panel del supervisor
           </Link>
         ) : null}
       </div>
