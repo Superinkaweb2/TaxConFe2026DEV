@@ -145,6 +145,22 @@ Cuando el gerente preguntó en la demo por el tipo de cambio oficial de un día,
 4. Una prueba comprueba que una abstención con fragmentos web entrega el literal con su enlace, y que sin fragmentos web se mantiene la abstención.
 5. `pytest`, lint y build en verde. Sin Redis, sin workers y sin tocar `app/engine` ni `app/ingestion`.
 
+**T7.B3 Dominios oficiales ampliados, scraping por secciones y enlaces clicables (diciembre 2026)**
+
+El gerente pidió ampliar las fuentes a todo lo publicado dentro de un dominio (`https://www.sbs.gob.pe/` y el almacén `https://cdn.www.gob.pe/uploads/document/file/...`, que contiene PDFs oficiales) y corrigió dos fallas de la web: los marcadores `[F1]`/`[F2]` no ejecutaban acción y las URL de la respuesta principal salían como texto plano. Cambios:
+
+1. **Filtro por dominio, no por página:** `sbs.gob.pe` y `cdn.www.gob.pe` se declaran dominios permitidos; toda sección dentro de ellos es fuente válida (subdominios incluidos). El CDN no se rastrea como portada: sus documentos se descubren por los enlaces publicados en las páginas oficiales.
+2. **Scraping por secciones:** el descubrimiento recorre la portada de cada dominio permitido (incluida `https://www.sbs.gob.pe/`), y las secciones del dominio que la consulta menciona van antes que los buscadores y que las secciones de otros dominios.
+3. **Marcadores `[F#]` operativos:** cada cita tiene un identificador único por mensaje (`cita-{idMensaje}-F{n}`) y el clic abre el panel de fuentes y se desplaza a la cita después de dibujarla; los marcadores sin cita disponible siguen ocultos.
+4. **Enlaces clicables en la respuesta principal:** las URL `http(s)` del texto de la respuesta se renderizan como enlaces (`target="_blank"`, `rel="noreferrer"`); solo los esquemas `http(s)` se convierten.
+
+**Criterios de aceptación:**
+1. Una prueba comprueba que `sbs.gob.pe` y `cdn.www.gob.pe` están permitidos, que una ruta interna desconocida de esos dominios es válida y que un host ajeno sigue rechazado.
+2. Una prueba comprueba que el descubrimiento genera la portada de SBS y que el CDN no se rastrea como portada.
+3. Una prueba comprueba que, con una consulta que menciona SBS, las secciones de SBS se ordenan antes que las de otro dominio.
+4. Una prueba de interfaz comprueba que las URL de la respuesta se convierten en enlaces y que los esquemas no `http(s)` no lo hacen.
+5. `pytest`, lint, build y pruebas de marcadores en verde. Sin Redis, sin workers y sin tocar `app/engine` ni `app/ingestion`.
+
 ### Fase C — Archivos privados, enrutador de fuentes y caso Excel
 
 **T7.C1 Carga externa multiparte, hash y antivirus**

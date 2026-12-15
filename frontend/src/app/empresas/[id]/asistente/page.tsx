@@ -154,7 +154,13 @@ function BadgeModo({ modo }: { modo: string }) {
   );
 }
 
-function CitaCard({ cita }: { cita: CitaAsistente }) {
+function CitaCard({
+  cita,
+  idMensaje,
+}: {
+  cita: CitaAsistente;
+  idMensaje: string;
+}) {
   const nivelClase =
     NIVEL_CLASS[cita.nivel] ?? "border-zinc-200 bg-zinc-100 text-zinc-700";
   const esWeb = cita.origen === "web";
@@ -162,7 +168,12 @@ function CitaCard({ cita }: { cita: CitaAsistente }) {
   return (
     <li
       id={
-        numeroFragmento !== null ? `cita-F${numeroFragmento}` : undefined
+        numeroFragmento !== null
+          ? `cita-${idMensaje}-F${numeroFragmento}`
+          : undefined
+      }
+      data-cita={
+        numeroFragmento !== null ? `F${numeroFragmento}` : undefined
       }
       className="rounded-xl border border-zinc-200 bg-white p-4"
     >
@@ -233,18 +244,21 @@ function FragmentoResumen({ fragmento }: { fragmento: FragmentoUsado }) {
 
 function RespuestaCard({
   respuesta,
+  idMensaje,
   onConfirmarConsulta,
   consultando = false,
   evaluable = false,
   empresaId = "",
 }: {
   respuesta: RespuestaAsistente;
+  idMensaje: string;
   onConfirmarConsulta?: (texto: string) => void;
   consultando?: boolean;
   evaluable?: boolean;
   empresaId?: string;
 }) {
   const citasRef = useRef<HTMLDetailsElement | null>(null);
+  const contenedorRef = useRef<HTMLElement | null>(null);
   const citas = Array.isArray(respuesta.citas) ? respuesta.citas : [];
   const fragmentos = Array.isArray(respuesta.fragmentos_usados)
     ? respuesta.fragmentos_usados
@@ -266,12 +280,22 @@ function RespuestaCard({
 
   function abrirCita(numero: number) {
     if (citasRef.current) citasRef.current.open = true;
-    const destino = document.getElementById(`cita-F${numero}`);
-    destino?.scrollIntoView({ behavior: "smooth", block: "center" });
+    // El panel de fuentes puede estar plegado: se espera un cuadro para que
+    // el navegador ya lo haya dibujado antes de desplazarse a la cita.
+    const buscar = () => {
+      const destino = contenedorRef.current?.querySelector(
+        `[data-cita="F${numero}"]`,
+      );
+      destino?.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(buscar);
+    });
   }
 
   return (
     <article
+      ref={contenedorRef}
       data-testid="respuesta"
       className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm"
     >
@@ -288,10 +312,25 @@ function RespuestaCard({
       </div>
 
       <div className="mt-3 whitespace-pre-wrap text-sm leading-6 text-zinc-800">
-        {segmentos.map((segmento, indice) =>
-          segmento.tipo === "texto" ? (
-            <span key={`texto-${indice}`}>{segmento.texto}</span>
-          ) : (
+        {segmentos.map((segmento, indice) => {
+          if (segmento.tipo === "texto") {
+            return <span key={`texto-${indice}`}>{segmento.texto}</span>;
+          }
+          if (segmento.tipo === "enlace") {
+            return (
+              <a
+                key={`enlace-${indice}`}
+                href={segmento.url}
+                target="_blank"
+                rel="noreferrer"
+                data-testid="enlace-respuesta"
+                className="break-all font-medium text-sky-700 underline underline-offset-2 hover:text-sky-900"
+              >
+                {segmento.texto}
+              </a>
+            );
+          }
+          return (
             <button
               key={`marcador-${segmento.numero}-${indice}`}
               type="button"
@@ -302,8 +341,8 @@ function RespuestaCard({
             >
               [{segmento.etiqueta}]
             </button>
-          ),
-        )}
+          );
+        })}
       </div>
 
       {mostrarEntendimiento && normalizacion ? (
@@ -406,6 +445,7 @@ function RespuestaCard({
               <CitaCard
                 key={`${cita.fragmento_id}-${cita.chunk_id}`}
                 cita={cita}
+                idMensaje={idMensaje}
               />
             ))}
           </ul>
@@ -1002,6 +1042,7 @@ function AsistentePanel() {
                 <RespuestaCard
                   key={mensaje.id}
                   respuesta={mensaje.respuesta}
+                  idMensaje={mensaje.id}
                   onConfirmarConsulta={(texto) => void consultar(texto)}
                   consultando={enviando}
                   evaluable={puedeEvaluar}

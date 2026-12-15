@@ -26,6 +26,8 @@ USER_AGENT = "TaxConFe/1.0 (+RAG section discovery; human review)"
 MAX_PAGINAS = 10
 MAX_PROFUNDIDAD = 2
 MAX_ENLACES_POR_PAGINA = 60
+# Portadas encoladas para el descubrimiento: una por dominio permitido.
+MAX_ENTRADAS = 12
 MAX_SECCIONES = 400
 MAX_BYTES = 2_000_000
 TTL_SEGUNDOS = 6 * 60 * 60
@@ -37,6 +39,9 @@ EXTENSIONES_NO_PAGINA = {
     ".zip", ".rar", ".7z", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
 }
 PARTES_EXCLUIDAS = ("javascript:", "mailto:", "tel:", "data:", "logout", "log-out", "salir")
+# Almacenes de archivos: se permiten como origen de documentos, pero no se
+# rastrean como si fueran portadas con menú.
+DOMINIOS_SIN_PORTADA = ("cdn.www.gob.pe",)
 TITULOS_GENERICOS = {
     "inicio", "leer mas", "ver mas", "ver todos", "ver todas", "conocer mas",
     "ir", "click aqui", "aqui", "menu", "cerrar", "compartir",
@@ -417,16 +422,26 @@ async def _fetch_html(url: str) -> str | None:
 
 
 def _entradas(dominios: tuple[str, ...]) -> list[str]:
+    """Portadas por las que se descubre el menú de cada dominio permitido.
+
+    Cada dominio permitido recibe al menos su portada para que sus secciones
+    entren al índice. Los almacenes de archivos (CDN) no se rastrean: sus
+    documentos se descubren por los enlaces publicados en las páginas oficiales.
+    """
     entradas: list[str] = []
     for dominio in dominios:
+        if dominio in DOMINIOS_SIN_PORTADA:
+            continue
         if dominio == "sunat.gob.pe":
             entradas.append("https://www.sunat.gob.pe/")
         elif dominio == "gob.pe":
             entradas.extend(["https://www.gob.pe/sunat", "https://www.gob.pe/"])
         elif dominio == "mef.gob.pe":
             entradas.append("https://www.mef.gob.pe/")
+        elif dominio == "sbs.gob.pe":
+            entradas.append("https://www.sbs.gob.pe/")
         else:
-            entradas.append(f"https://{dominio}/")
+            entradas.append(f"https://www.{dominio}/")
     return entradas
 
 
@@ -455,7 +470,7 @@ async def descubrir_secciones(
         if url not in encoladas:
             heapq.heappush(cola, (0, _prioridad_url(url), url))
             encoladas.add(url)
-        if indice >= 6:
+        if indice >= MAX_ENTRADAS:
             break
 
     while cola and len(procesadas) < max(1, max_paginas):

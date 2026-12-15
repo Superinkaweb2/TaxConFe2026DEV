@@ -1,6 +1,8 @@
 # Dominios oficiales desde los que el importador puede descargar fuentes.
 # Se aceptan el dominio exacto y sus subdominios (por ejemplo,
 # charlas.sunat.gob.pe u orientacion.sunat.gob.pe).
+# Todas las secciones dentro de estos dominios son fuentes válidas: el filtro
+# es el dominio (y su subdominio), no una lista manual de páginas.
 dominios:
   - sunat.gob.pe
   - gob.pe
@@ -9,3 +11,6 @@ dominios:
   - elperuano.pe
   - congreso.gob.pe
   - comunidadandina.org
+  # Almacén de documentos oficiales de gob.pe (PDF y adjuntos). Sus archivos se
+  # descubren por los enlaces publicados en las páginas oficiales.
+  - cdn.www.gob.pe

@@ -269,7 +269,8 @@ def _anio_pregunta(pregunta: str, fecha_referencia: date) -> int:
 
 UMBRAL_ENLACE_DIRECTO = 3.2
 UMBRAL_ENLACE_BUSQUEDA = 2.5
-TIEMPO_MAXIMO_DESCUBRIMIENTO = 12.0
+# Margen para descubrir secciones de todos los dominios permitidos.
+TIEMPO_MAXIMO_DESCUBRIMIENTO = 18.0
 
 _PALABRAS_ENLACE = {
     "enlace", "enlaces", "link", "links", "url", "urls",
@@ -700,7 +701,9 @@ async def _resultados_bing(pregunta: str, maximo: int) -> list[tuple[str, str]]:
     dominios = _dominios_permitidos()
     if not dominios:
         return []
-    filtro = " OR ".join(f"site:{dominio}" for dominio in dominios[:6])
+    # Todos los dominios permitidos entran en el filtro; el buscador los
+    # restringe por «site:», no por una lista corta.
+    filtro = " OR ".join(f"site:{dominio}" for dominio in dominios)
     try:
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
             respuesta = await client.get(
@@ -821,32 +824,64 @@ async def _resultados_busqueda(pregunta: str, maximo: int) -> list[tuple[str, st
     return unicos
 
 
+def _dominios_mencionados(pregunta: str) -> set[str]:
+    """Dominios citados en la consulta, para priorizar sus secciones."""
+    texto = normalizar(pregunta)
+    mencionados: set[str] = set()
+    if "sbs" in texto:
+        mencionados.add("sbs.gob.pe")
+    if "sunat" in texto:
+        mencionados.add("sunat.gob.pe")
+    if "mef" in texto:
+        mencionados.add("mef.gob.pe")
+    if "gob.pe" in texto or "gob pe" in texto:
+        mencionados.add("gob.pe")
+    return mencionados
+
+
+def _prioridad_dominio(url: str, mencionados: set[str]) -> int:
+    host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+    for dominio in mencionados:
+        if host == dominio or host.endswith("." + dominio):
+            return -1
+    return 0
+
+
 async def _resultados_secciones(
     pregunta: str, maximo: int
 ) -> list[tuple[str, str]]:
-    """Secciones del índice descubierto que se parecen a la consulta."""
+    """Secciones del índice descubierto que se parecen a la consulta.
+
+    Las secciones del dominio que la consulta menciona van primero: el filtro
+    de validez es el dominio, así que toda sección therein es consultable.
+    """
     try:
         secciones = await asyncio.wait_for(
             obtener_secciones(), timeout=8.0
         )
     except Exception:
         return []
-    return [
-        (seccion.url, seccion.titulo)
-        for _puntuacion, seccion in buscar_secciones(
-            pregunta, secciones, maximo=maximo, umbral=UMBRAL_SECCION
-        )
-    ]
+    mencionados = _dominios_mencionados(pregunta)
+    coincidencias = buscar_secciones(
+        pregunta, secciones, maximo=maximo, umbral=UMBRAL_SECCION
+    )
+    coincidencias.sort(key=lambda item: _prioridad_dominio(item[1].url, mencionados))
+    return [(seccion.url, seccion.titulo) for _puntuacion, seccion in coincidencias]
 
 
 async def _urls_candidatas(pregunta: str, fecha_referencia: date, maximo: int) -> list[tuple[str, str]]:
+    """Orden de consulta: enlaces ya conocidos, secciones oficiales, búsqueda.
+
+    Las secciones del dominio van antes que los buscadores: son las páginas
+    oficiales del propio dominio y, por tanto, la fuente preferente.
+    """
     candidatas = _fuentes_directas(pregunta, fecha_referencia)
     restantes = max(0, maximo - len(candidatas))
     if restantes:
-        candidatas.extend(await _resultados_busqueda(pregunta, restantes))
+        candidatas.extend(await _resultados_secciones(pregunta, restantes))
     restantes = max(0, maximo - len(candidatas))
     if restantes:
-        candidatas.extend(await _resultados_secciones(pregunta, restantes))
+        candidatas.extend(await _resultados_busqueda(pregunta, restantes))
     restantes = max(0, maximo - len(candidatas))
     if restantes:
         candidatas.extend(_resultados_registrados(pregunta, restantes))

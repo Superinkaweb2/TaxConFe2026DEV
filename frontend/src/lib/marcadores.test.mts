@@ -68,3 +68,42 @@ test("reconoce solo identificadores F1..F8", () => {
   assert.equal(numeroDeFragmento("F9"), null);
   assert.equal(numeroDeFragmento("otro"), null);
 });
+
+test("convierte las URL de la respuesta en enlaces clicables", () => {
+  const disponibles = citasDisponibles([{ fragmento_id: "F1" }]);
+  const segmentos = segmentosConMarcadores(
+    "Ver https://www.sunat.gob.pe/a/txt/tipoCambio.txt [F1] y " +
+      "https://cdn.www.gob.pe/uploads/document/file/1/doc.pdf.",
+    disponibles,
+  );
+
+  const enlaces = segmentos.filter((segmento) => segmento.tipo === "enlace");
+  assert.deepEqual(enlaces, [
+    {
+      tipo: "enlace",
+      texto: "https://www.sunat.gob.pe/a/txt/tipoCambio.txt",
+      url: "https://www.sunat.gob.pe/a/txt/tipoCambio.txt",
+    },
+    {
+      tipo: "enlace",
+      texto: "https://cdn.www.gob.pe/uploads/document/file/1/doc.pdf",
+      url: "https://cdn.www.gob.pe/uploads/document/file/1/doc.pdf",
+    },
+  ]);
+  // El punto final queda fuera del enlace.
+  const ultimo = segmentos[segmentos.length - 1];
+  assert.equal(ultimo.tipo, "texto");
+  assert.equal(ultimo.tipo === "texto" ? ultimo.texto : "", ".");
+});
+
+test("no convierte en enlace lo que no es http(s)", () => {
+  const disponibles = new Set<number>();
+  const segmentos = segmentosConMarcadores(
+    "javascript:alert(1) y mailto:correo@x.pe",
+    disponibles,
+  );
+  assert.equal(
+    segmentos.some((segmento) => segmento.tipo === "enlace"),
+    false,
+  );
+});
