@@ -30,6 +30,11 @@ _ETIQUETAS_NAVEGACION = {
     "toggle submenu",
     "buscar",
     "cerrar",
+    "texto de busqueda en gob.pe",
+    "texto de busqueda",
+    "inicio - el estado - mef - sunat",
+    "inicio - el estado",
+    "el estado - mef - sunat",
 }
 _MARCADORES_LISTA_RE = re.compile(r"^\s*[-•*]\s+")
 _ENLACE_MARKDOWN_RE = re.compile(r"\[[^\]]+\]\((?:https?://|/)[^)]+\)", re.I)
@@ -49,11 +54,27 @@ def _normalizar(texto: str) -> str:
     return re.sub(r"\s+", " ", sin_tildes).strip()
 
 
+# Patrones de migas de pan (breadcrumbs) al inicio del texto
+# Debe tener al menos 2-3 segmentos separados por delimitadores de navegación
+_MIGAS_PAN_RE = re.compile(
+    r"^(?:texto\s+de\s+busqueda\s+en\s+gob\.pe\s*[\-\>»]\s+)"
+    r"(?:inicio\s*[\-\>»]\s+)"
+    r"(?:el\s+estado\s*[\-\>»]\s+)"
+    r"(?:mef\s*[\-\>»]\s+)"
+    r"(?:sunat\s*[\-\>»]\s+)"
+    r"(?:regimen\s+tributario\s*[\-\>»]\s+)?"
+    r"(?:regimen\s+de\s+retenciones\s+del\s+igv\s*[\-\>»]\s*)?",
+    re.I,
+)
+
+
 def empieza_con_boilerplate(texto: str) -> bool:
     """Reconoce los prefijos ya guardados por la extracción web anterior."""
     inicio = _normalizar(texto[:300])
-    return inicio.startswith(("pasar al contenido principal", "menu top")) or bool(
-        _INICIO_CRONOGRAMA_MODAL_RE.match(inicio)
+    return (
+        inicio.startswith(("pasar al contenido principal", "menu top"))
+        or bool(_INICIO_CRONOGRAMA_MODAL_RE.match(inicio))
+        or bool(_MIGAS_PAN_RE.match(inicio))
     )
 
 
