@@ -16,6 +16,7 @@ from html.parser import HTMLParser
 from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 
+from app.rag.tipocambio import dia_mencionado
 from app.rag.validate import normalizar
 
 URL_HOME_SUNAT = "https://www.sunat.gob.pe/"
@@ -23,6 +24,18 @@ URL_VENCIMIENTOS_MENSUAL = "https://www.sunat.gob.pe/a/txt/vencimientos.txt"
 URL_VENCIMIENTOS_ATRASO = (
     "https://www.sunat.gob.pe/a/txt/vencimientosRegistrosElectronicos.txt"
 )
+# Páginas oficiales para el escenario «se me olvidó declarar»: la multa, los
+# intereses y las rebajas se leen allí; este módulo no fija tasas ni montos.
+URL_INFRACCIONES_DECLARACION = (
+    "https://orientacion.sunat.gob.pe/infracciones-y-sanciones-vinculadas-con-"
+    "la-declaracion-y-pago-empresas"
+)
+URL_TIM = "https://www.sunat.gob.pe/indicestasas/tim.html"
+URL_GRADUALIDAD = (
+    "https://emprender.sunat.gob.pe/acciones-sunat/facultad-sancionadora/"
+    "regimen-gradualidad"
+)
+ETIQUETA_FUENTE = "Fuente web · no verificada"
 MESES = (
     "enero", "febrero", "marzo", "abril", "mayo", "junio",
     "julio", "agosto", "setiembre", "octubre", "noviembre", "diciembre",
@@ -698,4 +711,200 @@ def _url_permitida_cronograma(url: str) -> bool:
         partes.scheme == "https"
         and (partes.hostname or "").endswith("sunat.gob.pe")
         and not partes.fragment
+    )
+
+
+def es_consulta_vencimiento_omitido(pregunta: str) -> bool:
+    """Detecta el escenario «se me olvidó declarar» con su fecha.
+
+    Es una pregunta de escenario, no de tabla: no busca «cronograma» ni
+    «vencimiento» como palabras clave, pero sí tiene una fecha y una
+    obligación incumplida.
+    """
+    texto = normalizar(pregunta)
+    olvido = any(
+        termino in texto
+        for termino in (
+            "olvid",
+            "extempor",
+            "no declar",
+            "no presente",
+            "no presenta",
+            "no hice",
+            "no he declarado",
+            "se me paso",
+            "me pase",
+            "ya paso el",
+        )
+    )
+    obligacion = any(
+        termino in texto
+        for termino in (
+            "declar",
+            "present",
+            "pagar",
+            "venc",
+            "621",
+            "617",
+        )
+    )
+    return olvido and obligacion
+
+
+def _etiqueta_grupo(vencimiento: Vencimiento) -> str:
+    if vencimiento.digitos is None:
+        return "Buenos contribuyentes y UESP"
+    if len(vencimiento.digitos) == 1:
+        return f"RUC terminado en {vencimiento.digitos[0]}"
+    return (
+        f"RUC terminado en {vencimiento.digitos[0]} o "
+        f"{vencimiento.digitos[1]} (grupo «{vencimiento.etiqueta}»)"
+    )
+
+
+def _fecha_del_escenario(
+    pregunta: str, tabla: TablaVencimientos
+) -> tuple[int | None, date | None]:
+    """Día y mes de referencia del escenario, con la tabla oficial como apoyo."""
+    dia = dia_mencionado(normalizar(pregunta))
+    mes = _mes_mencionado(pregunta)
+    if mes is None:
+        if not tabla.vencimientos:
+            return dia, None
+        # Sin mes explícito se toma el mes en que caen los vencimientos
+        # publicados por SUNAT; así se dice en la respuesta.
+        referencia = tabla.vencimientos[0].fecha
+        return dia, date(referencia.year, referencia.month, 1)
+    anio = _anio_mencionado(pregunta)
+    if anio is None:
+        anio = tabla.periodo.year + (1 if mes < tabla.periodo.month else 0)
+    try:
+        return dia, date(anio, mes, 1)
+    except ValueError:
+        return dia, None
+
+
+def _texto_vencimiento_omitido(
+    tabla: TablaVencimientos,
+    pregunta: str,
+    fecha_referencia: date,
+) -> str:
+    dia, mes_escenario = _fecha_del_escenario(pregunta, tabla)
+    digitos, _incluir_buc = _digitos_solicitados(pregunta)
+    grupos = [
+        vencimiento
+        for indice, vencimiento in enumerate(tabla.vencimientos)
+        if not digitos or indice in {
+            grupo
+            for digito in digitos
+            if (grupo := _grupo_para_digito(digito)) is not None
+        }
+    ]
+    lineas: list[str] = []
+    if dia is None:
+        lineas.append(
+            "No indicaste el día; dime el día y el último dígito de tu RUC para "
+            "decirte si aún estás dentro del plazo."
+        )
+    lineas.append(
+        f"Cronograma oficial vigente de SUNAT (período tributario de "
+        f"{_formatear_periodo(tabla.periodo)}, fuente: {tabla.url}):"
+    )
+    for vencimiento in grupos:
+        lineas.append(
+            f"- {_etiqueta_grupo(vencimiento)}: vence el "
+            f"{_formatear_fecha(vencimiento.fecha)}"
+        )
+    if dia is not None and mes_escenario is not None:
+        try:
+            fecha_escenario = date(mes_escenario.year, mes_escenario.month, dia)
+        except ValueError:
+            fecha_escenario = None
+        if fecha_escenario is not None:
+            lineas.append(
+                f"Si el día {dia} corresponde a "
+                f"{_formatear_periodo(mes_escenario)}:"
+            )
+            for vencimiento in grupos:
+                if fecha_escenario <= vencimiento.fecha:
+                    estado = (
+                        "aún estás dentro del plazo; el vencimiento de tu grupo "
+                        f"es el {_formatear_fecha(vencimiento.fecha)}"
+                    )
+                else:
+                    estado = (
+                        "el plazo de tu grupo venció el "
+                        f"{_formatear_fecha(vencimiento.fecha)}; la declaración "
+                        "sería extemporánea"
+                    )
+                lineas.append(
+                    f"- {_etiqueta_grupo(vencimiento)}: {estado}."
+                )
+            if not digitos:
+                lineas.append(
+                    "Dime el último dígito de tu RUC para confirmar el grupo "
+                    "que te corresponde."
+                )
+    lineas.append(
+        "Si la declaración ya está vencida, la multa y los intereses se "
+        f"calculan según la página oficial de infracciones y sanciones ({URL_INFRACCIONES_DECLARACION}) "
+        f"y la tasa vigente de interés moratorio ({URL_TIM}); las rebajas "
+        f"dependen del régimen de gradualidad ({URL_GRADUALIDAD}). No se "
+        "inventaron tasas ni montos."
+    )
+    lineas.append(
+        f"{ETIQUETA_FUENTE}: revisa la tabla oficial antes de actuar; esta "
+        "respuesta no sustituye la revisión humana del caso."
+    )
+    return "\n".join(lineas)
+
+
+async def responder_vencimiento_omitido(
+    pregunta: str,
+    fecha_referencia: date,
+    *,
+    fecha_fuente: date | None = None,
+    fetch_texto: Callable[[str], Awaitable[str | None]] | None = None,
+    fetch_html: Callable[[str], Awaitable[str | None]] | None = None,
+    paginas: Callable[[date], Awaitable[list[str]]] | None = None,
+) -> ResultadoCronograma:
+    """Responde el escenario de obligación vencida con el cronograma oficial."""
+    tabla = await obtener_tabla(
+        pregunta,
+        fecha_referencia,
+        fecha_fuente=fecha_fuente,
+        fetch_texto=fetch_texto,
+        fetch_html=fetch_html,
+        paginas=paginas,
+    )
+    if tabla is None:
+        return ResultadoCronograma(
+            respuesta=(
+                "No se pudo obtener el cronograma oficial vigente de SUNAT, así "
+                "que no te puedo decir si aún estás a tiempo. Revisa la tabla "
+                f"oficial ({URL_HOME_SUNAT}) y, si el plazo venció, la página de "
+                f"infracciones y sanciones ({URL_INFRACCIONES_DECLARACION}). No "
+                "se inventaron fechas ni tasas."
+            ),
+            url=URL_HOME_SUNAT,
+            titulo="SUNAT - Vencimientos del periodo",
+            cita_textual="No se obtuvo el cronograma oficial vigente.",
+            abstencion=True,
+            motivo_abstencion="CRONOGRAMA_NO_DISPONIBLE",
+        )
+    return ResultadoCronograma(
+        respuesta=_texto_vencimiento_omitido(tabla, pregunta, fecha_referencia),
+        url=tabla.url,
+        titulo="SUNAT - Vencimientos del periodo",
+        cita_textual=(
+            "Vencimientos del periodo "
+            + _formatear_periodo(tabla.periodo)
+            + ": "
+            + "; ".join(
+                f"{vencimiento.etiqueta}: {_formatear_fecha(vencimiento.fecha)}"
+                for vencimiento in tabla.vencimientos
+            )
+        ),
+        abstencion=False,
+        motivo_abstencion=None,
     )

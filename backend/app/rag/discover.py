@@ -86,6 +86,17 @@ SECCIONES_CONOCIDAS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("libro de reclamaciones", "reclamo", "reclamos", "queja", "sugerencia"),
     ),
     (
+        "Expediente Electrónico de Reclamaciones",
+        "https://cdn.www.gob.pe/uploads/document/file/4885879/expediente_electronico_reclamacion.pdf?v=1690228213",
+        (
+            "expediente electronico de reclamaciones",
+            "expediente electronico de reclamo",
+            "expediente electronico",
+            "expediente de reclamaciones",
+            "formulario de reclamaciones",
+        ),
+    ),
+    (
         "Obtener clave SOL",
         "https://www.gob.pe/393-obtener-clave-sol",
         ("clave sol", "clave", "sol"),

@@ -207,6 +207,50 @@ def _respuesta_directa_web(directa: dict) -> dict:
     }
 
 
+def _respuesta_con_fuentes_oficiales(fragmentos: list[Fragmento]) -> dict | None:
+    """Respuesta parcial con lo que sí dicen las fuentes oficiales consultadas.
+
+    Se usa cuando el modelo declara que no hay evidencia suficiente: en vez de
+    un «no encontré» seco, entrega el literal de las páginas oficiales
+    recuperadas con su enlace y la etiqueta «Fuente web · no verificada». No
+    afirma nada que no esté en esas páginas.
+    """
+    web = [fragmento for fragmento in fragmentos if fragmento.origen == "web"]
+    if not web:
+        return None
+    mejores = sorted(web, key=lambda item: (-item.score, item.id))[
+        :MAX_CITAS_EXTRACTIVAS
+    ]
+    citas = [
+        _cita_desde_bd(fragmento, fragmento.texto[:MAX_CARACTERES_CITA_EXTRACTIVA])
+        for fragmento in mejores
+    ]
+    partes = [
+        "No logré una respuesta directa con la evidencia recuperada, pero esto "
+        "es lo que dicen las fuentes oficiales consultadas:"
+    ]
+    for fragmento in mejores:
+        enlace = fragmento.url_oficial or fragmento.titulo
+        partes.append(f"«{fragmento.titulo}» ({enlace})")
+        partes.append(fragmento.texto[:MAX_CARACTERES_CITA_EXTRACTIVA].strip())
+    partes.append(
+        "Fuente web · no verificada: revisa el documento original antes de "
+        "usarlo; no se completaron datos que la fuente no contiene."
+    )
+    return {
+        "respuesta": "\n".join(partes),
+        "citas": citas,
+        "conflicto": False,
+        "abstencion": False,
+        "motivo_abstencion": None,
+        "modo": "extractivo",
+        "motivo_modo": "RESPUESTA_PARCIAL",
+        "fragmentos_usados": [
+            _fragmento_resumen(fragmento) for fragmento in mejores
+        ],
+    }
+
+
 async def _generar_con_reintento_timeout(
     llm: LLMProvider, system: str, user: str
 ) -> dict:
@@ -663,4 +707,10 @@ async def _responder_normalizado(
     # cuando el corpus y la web tampoco aportan nada.
     if resultado.get("abstencion") and directa is not None and directa.respuesta_directa:
         return _respuesta_directa_web(directa.respuesta_directa)
+    if resultado.get("abstencion"):
+        # Abstención con material oficial recuperado: se entrega el literal de
+        # esas páginas con su enlace en vez de un «no encontré» seco.
+        parcial = _respuesta_con_fuentes_oficiales(recuperacion.fragmentos)
+        if parcial is not None:
+            return parcial
     return resultado

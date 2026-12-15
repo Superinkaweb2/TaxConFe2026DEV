@@ -22,7 +22,9 @@ import yaml
 from app.core.config import REPO_ROOT, settings
 from app.rag.cronograma import (
     es_consulta_cronograma_directa,
+    es_consulta_vencimiento_omitido,
     responder_cronograma,
+    responder_vencimiento_omitido,
 )
 from app.rag.discover import (
     UMBRAL_SECCION,
@@ -37,6 +39,10 @@ from app.rag.ingest import chunks_fallback
 from app.rag.limpieza import limpiar_fragmento_web
 from app.rag.normalizador import sinonimos_enlace
 from app.rag.retrieve import Fragmento, Recuperacion, _seleccionar_para_contexto
+from app.rag.tipocambio import (
+    es_consulta_tipo_cambio,
+    responder_tipo_cambio,
+)
 from app.rag.validate import normalizar
 from scripts.importar_fuentes import ErrorContenido, extraer_texto_pdf, procesar_respuesta
 
@@ -283,6 +289,8 @@ _MOTIVOS_NO_ENLACE = (
     "requisitos", "como se", "como obtener", "como sacar", "como tramitar",
     "cuando", "cuanto", "calcular", "tengo que", "debo", "sancion", "multa",
     "tasa", "impuesto", "diferencia", "resumen",
+    # El tipo de cambio se responde con el monto publicado, no con un enlace.
+    "tipo de cambio", "tipos de cambio",
 )
 _MOTIVOS_NO_SECCION = _MOTIVOS_NO_ENLACE + (
     "cronograma", "calendario", "fecha", "fechas", "como", "que dia",
@@ -329,14 +337,23 @@ def es_solicitud_enlace(pregunta: str) -> str | None:
 
 
 def _url_real_sin_ancla(url: str) -> str | None:
-    """URL HTTPS permitida, sin ``#ancla`` ni credenciales."""
+    """URL HTTPS permitida, sin ``#ancla`` ni credenciales.
+
+    Algunos enlaces del propio portal de SUNAT siguen en ``http``; se
+    normalizan a ``https`` solo cuando el host pertenece a un dominio
+    permitido, sin cambiar el resto de la URL.
+    """
     try:
         partes = urlsplit(url.strip())
     except ValueError:
         return None
-    if partes.scheme != "https" or not partes.hostname:
+    if partes.scheme not in {"https", "http"} or not partes.hostname:
         return None
-    limpia = urlunsplit((partes.scheme, partes.netloc, partes.path, partes.query, ""))
+    if partes.username or partes.password:
+        return None
+    if partes.port not in (None, 443, 80):
+        return None
+    limpia = urlunsplit(("https", partes.netloc, partes.path, partes.query, ""))
     return limpia if _url_permitida(limpia) else None
 
 
@@ -461,6 +478,22 @@ def _recuperacion_cronograma(resultado) -> Recuperacion:
         motivo_abstencion=resultado.motivo_abstencion,
         respuesta_directa={
             "modo": "cronograma",
+            "respuesta": resultado.respuesta,
+            "url": resultado.url,
+            "titulo": resultado.titulo,
+            "cita_textual": resultado.cita_textual,
+            "abstencion": resultado.abstencion,
+            "motivo_abstencion": resultado.motivo_abstencion,
+        },
+    )
+
+
+def _recuperacion_tipo_cambio(resultado) -> Recuperacion:
+    return Recuperacion(
+        [],
+        motivo_abstencion=resultado.motivo_abstencion,
+        respuesta_directa={
+            "modo": "tipo_cambio",
             "respuesta": resultado.respuesta,
             "url": resultado.url,
             "titulo": resultado.titulo,
@@ -975,6 +1008,14 @@ async def resolver_directo_web(
     """
     if not settings.web_retrieval_enabled:
         return None
+    if es_consulta_tipo_cambio(pregunta):
+        return _recuperacion_tipo_cambio(
+            await responder_tipo_cambio(pregunta, fecha_referencia)
+        )
+    if es_consulta_vencimiento_omitido(pregunta):
+        return _recuperacion_cronograma(
+            await responder_vencimiento_omitido(pregunta, fecha_referencia)
+        )
     if es_consulta_cronograma_directa(pregunta):
         return _recuperacion_cronograma(
             await responder_cronograma(pregunta, fecha_referencia)

@@ -129,6 +129,22 @@ Implementar las acciones de evaluación con la **semántica provisional v0**, de
 5. El panel filtra por especialista/período/estado y muestra propuestas, pendientes, aprobaciones, rechazos, correcciones y comentarios sin exponer datos de otra empresa (RLS verificada con dos empresas).
 6. Una prueba demuestra que el flujo funciona sin Redis. `verificado: true` permanece desactivado salvo decisión expresa e independiente del supervisor. `pytest`, lint y build en verde.
 
+**T7.B2 Respuestas directas deterministas y abstención mínima (diciembre 2026)**
+
+Cuando el gerente preguntó en la demo por el tipo de cambio oficial de un día, por un PDF oficial y por un escenario de declaración vencida, la IA no entregó montos ni documento. Se implementan rutas deterministas, sin LLM y sin inventar datos:
+
+1. **Tipo de cambio oficial:** se lee el archivo oficial que usa el portal de SUNAT (`a/txt/tipoCambio.txt`, formato `dd/mm/yyyy|compra|venta|`) y se responde con compra y venta del día publicado, con la etiqueta «Fuente web · no verificada». Si la fecha pedida no es la publicada, se dice que esa fuente solo expone la última publicación y se entrega el enlace de la consulta oficial; **no se inventa el histórico ni ninguna tasa**.
+2. **Escenario «se me olvidó declarar»:** se responde con el cronograma oficial vigente (`a/txt/vencimientos.txt`), indicando por grupo de RUC si el día mencionado está dentro del plazo o si la declaración sería extemporánea, y se enlazan las páginas oficiales de infracciones, interés moratorio (TIM) y gradualidad. **No se fijan tasas ni multas en el código**: se leen de esas páginas.
+3. **Enlaces oficiales en PDF:** los enlaces `http` del propio portal se normalizan a `https` cuando el host pertenece a un dominio permitido, y se siembra el «Expediente Electrónico de Reclamaciones» (`cdn.www.gob.pe`) entre las secciones conocidas para que la solicitud del documento devuelva el archivo y no una abstención.
+4. **Abstención mínima:** cuando el modelo declara que no hay evidencia suficiente pero sí se recuperaron páginas oficiales, la respuesta entrega el literal de esas páginas con su enlace y la etiqueta «Fuente web · no verificada», en vez de un «no encontré» seco. Se mantienen el umbral de evidencia, la validación de citas y la abstención cuando no hay ninguna fuente citable.
+
+**Criterios de aceptación:**
+1. Una prueba comprueba el monto del tipo de cambio con el archivo oficial simulado y que, para una fecha distinta, no se inventa el valor histórico.
+2. Una prueba comprueba que el escenario de obligación vencida devuelve las fechas oficiales del cronograma y ninguna tasa.
+3. Una prueba comprueba que el enlace del PDF oficial se devuelve y que los enlaces `http` del portal se normalizan a `https`.
+4. Una prueba comprueba que una abstención con fragmentos web entrega el literal con su enlace, y que sin fragmentos web se mantiene la abstención.
+5. `pytest`, lint y build en verde. Sin Redis, sin workers y sin tocar `app/engine` ni `app/ingestion`.
+
 ### Fase C — Archivos privados, enrutador de fuentes y caso Excel
 
 **T7.C1 Carga externa multiparte, hash y antivirus**
