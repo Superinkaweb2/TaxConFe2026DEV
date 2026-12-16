@@ -103,13 +103,33 @@ def test_rol_rag_solo_lectura_e_insert_de_auditoria() -> None:
                                 has_table_privilege(current_user, 'fuente_normativa', 'UPDATE'),
                                 has_table_privilege(current_user, 'regla', 'INSERT'),
                                 has_table_privilege(current_user, 'bitacora', 'INSERT'),
-                                has_table_privilege(current_user, 'bitacora', 'UPDATE')
+                                has_table_privilege(current_user, 'bitacora', 'UPDATE'),
+                                has_table_privilege(current_user, 'consulta_ia', 'SELECT'),
+                                has_table_privilege(current_user, 'consulta_ia', 'UPDATE'),
+                                has_table_privilege(current_user, 'consulta_ia', 'DELETE'),
+                                has_table_privilege(current_user, 'conversacion', 'SELECT'),
+                                has_table_privilege(current_user, 'conversacion', 'INSERT'),
+                                has_table_privilege(current_user, 'conversacion', 'DELETE')
                             FROM pg_roles WHERE rolname = current_user
                             """
                         )
                     )
                 ).one()
-                assert tuple(privilegios) == (False, False, False, False, False, True, False)
+                assert tuple(privilegios) == (
+                    False,
+                    False,
+                    False,
+                    False,
+                    False,
+                    True,
+                    False,
+                    True,
+                    False,
+                    False,
+                    True,
+                    True,
+                    False,
+                )
         finally:
             async with owner.begin() as conn:
                 await conn.execute(

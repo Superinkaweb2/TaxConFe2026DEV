@@ -1,4 +1,9 @@
-export const ROLES_ASISTENTE = ["admin", "especialista", "revisor"] as const;
+export const ROLES_ASISTENTE = [
+  "admin",
+  "especialista",
+  "revisor",
+  "cliente",
+] as const;
 
 export type ModoAsistente =
   | "redactado"
@@ -48,6 +53,7 @@ export type NormalizacionConsulta = {
 
 export type RespuestaAsistente = {
   consulta_ia_id?: string | null;
+  conversacion_id?: string | null;
   respuesta: string;
   citas: CitaAsistente[];
   conflicto: boolean;

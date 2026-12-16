@@ -48,21 +48,58 @@ async def _login(client: httpx.AsyncClient, email: str) -> str:
 
 async def _limpiar(owner) -> None:
     async with owner.begin() as conn:
-        await conn.execute(
-            text(
-                """
-                DELETE FROM bitacora
-                WHERE entidad = 'consulta_ia' AND entidad_id IN (
-                    SELECT id::text FROM consulta_ia WHERE modelo = ANY(:modelos)
-                )
-                """
-            ),
-            {"modelos": list(MODELOS)},
-        )
+        params = {"modelos": list(MODELOS)}
+        consulta_ids = (
+            await conn.execute(
+                text(
+                    "SELECT id::text FROM consulta_ia WHERE modelo = ANY(:modelos)"
+                ),
+                params,
+            )
+        ).scalars().all()
+        conv_ids = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT DISTINCT conversacion_id::text
+                    FROM consulta_ia
+                    WHERE modelo = ANY(:modelos)
+                      AND conversacion_id IS NOT NULL
+                    """
+                ),
+                params,
+            )
+        ).scalars().all()
+        if consulta_ids:
+            await conn.execute(
+                text(
+                    """
+                    DELETE FROM bitacora
+                    WHERE entidad = 'consulta_ia'
+                      AND entidad_id = ANY(:ids)
+                    """
+                ),
+                {"ids": list(consulta_ids)},
+            )
         await conn.execute(
             text("DELETE FROM consulta_ia WHERE modelo = ANY(:modelos)"),
-            {"modelos": list(MODELOS)},
+            params,
         )
+        if conv_ids:
+            await conn.execute(
+                text(
+                    """
+                    DELETE FROM bitacora
+                    WHERE entidad = 'conversacion'
+                      AND entidad_id = ANY(:ids)
+                    """
+                ),
+                {"ids": list(conv_ids)},
+            )
+            await conn.execute(
+                text("DELETE FROM conversacion WHERE id = ANY(:ids)"),
+                {"ids": list(conv_ids)},
+            )
 
 
 def test_chat_api_rbac_auditoria_abstencion_y_modelo_caido() -> None:
@@ -91,7 +128,7 @@ def test_chat_api_rbac_auditoria_abstencion_y_modelo_caido() -> None:
                 "conflicto": False,
                 "sin_evidencia": False,
             }
-            llm_ok = FakeLLMProvider([salida], model="fake-chat-ok")
+            llm_ok = FakeLLMProvider([salida, salida], model="fake-chat-ok")
             proveedores_ok = ProveedoresRAG(llm_ok, FakeEmbeddingProvider())
             app.dependency_overrides[get_rag_providers] = lambda: proveedores_ok
 
@@ -106,10 +143,6 @@ def test_chat_api_rbac_auditoria_abstencion_y_modelo_caido() -> None:
 
                 sin_token = await client.post(url, json=payload)
                 assert sin_token.status_code == 401
-                prohibido_cliente = await client.post(
-                    url, json=payload, headers=_headers(cliente)
-                )
-                assert prohibido_cliente.status_code == 403
                 otra_empresa = await client.post(
                     f"/empresas/{EMPRESA_B}/chat",
                     json=payload,
@@ -129,7 +162,16 @@ def test_chat_api_rbac_auditoria_abstencion_y_modelo_caido() -> None:
                 assert valida.json()["abstencion"] is False
                 assert valida.json()["modo"] == "redactado"
                 assert valida.json()["citas"][0]["numero"] == "PRUEBA-NORMA-001"
+                assert valida.json()["conversacion_id"]
                 assert llm_ok.call_count == 1
+
+                cliente_ok = await client.post(
+                    url, json=payload, headers=_headers(cliente)
+                )
+                assert cliente_ok.status_code == 200, cliente_ok.text
+                assert cliente_ok.json()["conversacion_id"]
+                assert llm_ok.call_count == 2
+                consulta_id = valida.json()["consulta_ia_id"]
 
                 async with owner.connect() as conn:
                     consulta = (
@@ -140,9 +182,10 @@ def test_chat_api_rbac_auditoria_abstencion_y_modelo_caido() -> None:
                                     SELECT id::text, respuesta, chunk_ids, abstuvo,
                                         conflicto, modelo, modo, motivo_modo,
                                         empresa_id::text, usuario_id::text
-                                    FROM consulta_ia WHERE modelo = 'fake-chat-ok'
+                                    FROM consulta_ia WHERE id = :id
                                     """
-                                )
+                                ),
+                                {"id": consulta_id},
                             )
                         )
                         .mappings()

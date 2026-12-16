@@ -9,26 +9,31 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import _set_local_empresa_ids, get_current_user, require_role
-from app.core.db import rag_engine, rag_session
-from app.core.rbac import (
-    ROL_ADMIN,
-    ROL_ESPECIALISTA,
-    ROL_REVISOR,
-    CurrentUser,
+from app.api.auth import (
+    _set_local_empresa_ids,
+    _set_local_usuario_id,
+    get_current_user,
+    get_db,
+    require_role,
 )
+from app.api.conversaciones import ensure_chat_access, titulo_inicial
+from app.core.db import rag_engine, rag_session
+from app.core.rbac import ROL_ADMIN, ROL_ESPECIALISTA, ROL_REVISOR, CurrentUser
 from app.rag.providers import crear_embedding_provider, crear_llm_provider
 from app.rag.retrieve import NIVEL_ETIQUETAS
 from app.rag.service import ProveedoresRAG, responder
 
 router = APIRouter(tags=["rag"])
-ROLES_CHAT = (ROL_ADMIN, ROL_ESPECIALISTA, ROL_REVISOR)
+# El catálogo de fuentes y el calentamiento siguen reservados a roles internos.
+ROLES_CORPUS = (ROL_ADMIN, ROL_ESPECIALISTA, ROL_REVISOR)
 
 
 class ChatRequest(BaseModel):
     pregunta: str = Field(min_length=1, max_length=1000)
     fecha_referencia: date | None = None
+    conversacion_id: UUID | None = None
 
     @field_validator("pregunta")
     @classmethod
@@ -56,22 +61,6 @@ def get_rag_providers() -> ProveedoresRAG:
     return ProveedoresRAG(crear_llm_provider(), crear_embedding_provider())
 
 
-def _ensure_chat_access(user: CurrentUser, empresa_id: UUID) -> None:
-    roles = user.roles_for(empresa_id)
-    if user.es_admin_ff or user.es_superadmin:
-        roles.add(ROL_ADMIN)
-    if empresa_id not in user.empresa_ids:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No tiene acceso a esta empresa",
-        )
-    if not roles.intersection(ROLES_CHAT):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No tiene rol para usar el asistente en esta empresa",
-        )
-
-
 def _json(valor: Any) -> str:
     return json.dumps(valor, ensure_ascii=False, default=str, separators=(",", ":"))
 
@@ -83,8 +72,9 @@ async def _auditar_consulta(
     pregunta: str,
     resultado: dict,
     modelo: str,
-) -> UUID:
-    """Inserta consulta y bitácora con el rol RAG y la misma transacción."""
+    conversacion_id: UUID | None,
+) -> tuple[UUID, UUID]:
+    """Inserta conversación si falta, consulta y bitácora en una transacción."""
     consulta_id = uuid4()
     chunk_ids = [
         int(fragmento["chunk_id"])
@@ -99,15 +89,59 @@ async def _auditar_consulta(
     async with rag_session() as session:
         async with session.begin():
             await _set_local_empresa_ids(session, user.empresa_ids)
+            await _set_local_usuario_id(session, user.id)
+            if conversacion_id is None:
+                conversacion_id = uuid4()
+                await session.execute(
+                    text(
+                        """
+                        INSERT INTO conversacion (
+                            id, empresa_id, owner_id, titulo
+                        ) VALUES (
+                            :id, :empresa_id, :owner_id, :titulo
+                        )
+                        """
+                    ),
+                    {
+                        "id": conversacion_id,
+                        "empresa_id": empresa_id,
+                        "owner_id": user.id,
+                        "titulo": titulo_inicial(pregunta),
+                    },
+                )
+            else:
+                actualizada = await session.execute(
+                    text(
+                        """
+                        UPDATE conversacion
+                        SET actualizada_en = now()
+                        WHERE id = :id
+                          AND empresa_id = :empresa_id
+                          AND owner_id = :owner_id
+                          AND eliminada_en IS NULL
+                        """
+                    ),
+                    {
+                        "id": conversacion_id,
+                        "empresa_id": empresa_id,
+                        "owner_id": user.id,
+                    },
+                )
+                if actualizada.rowcount != 1:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Conversación no encontrada.",
+                    )
             await session.execute(
                 text(
                     """
                     INSERT INTO consulta_ia (
-                        id, empresa_id, usuario_id, pregunta, respuesta,
-                        chunk_ids, abstuvo, conflicto, modelo, modo, motivo_modo
+                        id, empresa_id, usuario_id, conversacion_id, pregunta,
+                        respuesta, chunk_ids, abstuvo, conflicto, modelo, modo,
+                        motivo_modo
                     ) VALUES (
-                        :id, :empresa_id, :usuario_id, :pregunta,
-                        CAST(:respuesta AS jsonb), :chunk_ids,
+                        :id, :empresa_id, :usuario_id, :conversacion_id,
+                        :pregunta, CAST(:respuesta AS jsonb), :chunk_ids,
                         :abstuvo, :conflicto, :modelo, :modo, :motivo_modo
                     )
                     """
@@ -116,6 +150,7 @@ async def _auditar_consulta(
                     "id": consulta_id,
                     "empresa_id": empresa_id,
                     "usuario_id": user.id,
+                    "conversacion_id": conversacion_id,
                     "pregunta": pregunta,
                     "respuesta": _json(resultado),
                     "chunk_ids": chunk_ids,
@@ -145,6 +180,7 @@ async def _auditar_consulta(
                     "despues": _json(
                         {
                             "consulta_ia_id": str(consulta_id),
+                            "conversacion_id": str(conversacion_id),
                             "abstencion": resultado["abstencion"],
                             "motivo_abstencion": resultado["motivo_abstencion"],
                             "modo": resultado["modo"],
@@ -170,7 +206,7 @@ async def _auditar_consulta(
                     "ip": ip,
                 },
             )
-    return consulta_id
+    return consulta_id, conversacion_id
 
 
 @router.post("/empresas/{empresa_id}/chat")
@@ -178,30 +214,59 @@ async def consultar_chat(
     empresa_id: UUID,
     payload: ChatRequest,
     request: Request,
+    session: AsyncSession = Depends(get_db),
     user: CurrentUser = Depends(get_current_user),
     proveedores: ProveedoresRAG = Depends(get_rag_providers),
 ) -> dict:
-    _ensure_chat_access(user, empresa_id)
+    ensure_chat_access(user, empresa_id)
+    if payload.conversacion_id is not None:
+        existe = await session.scalar(
+            text(
+                """
+                SELECT 1
+                FROM conversacion
+                WHERE id = :conversacion_id
+                  AND empresa_id = :empresa_id
+                  AND owner_id = :owner_id
+                  AND eliminada_en IS NULL
+                """
+            ),
+            {
+                "conversacion_id": payload.conversacion_id,
+                "empresa_id": empresa_id,
+                "owner_id": user.id,
+            },
+        )
+        if existe is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Conversación no encontrada.",
+            )
     resultado = await responder(
         payload.pregunta,
         payload.fecha_referencia,
         proveedores,
         rag_engine,
     )
-    consulta_id = await _auditar_consulta(
+    consulta_id, conversacion_id = await _auditar_consulta(
         request,
         user,
         empresa_id,
         payload.pregunta,
         resultado,
         proveedores.llm.model,
+        payload.conversacion_id,
     )
-    return {**resultado, "consulta_ia_id": str(consulta_id)}
+    return {
+        **resultado,
+        "consulta_ia_id": str(consulta_id),
+        "conversacion_id": str(conversacion_id),
+    }
 
 
 @router.post("/asistente/calentar")
 async def calentar_asistente(
-    _user: CurrentUser = Depends(require_role(*ROLES_CHAT)),
+    _user: CurrentUser = Depends(require_role(*ROLES_CORPUS)),
     proveedores: ProveedoresRAG = Depends(get_rag_providers),
 ) -> dict:
     calentar = getattr(proveedores.llm, "_calentar", None)
@@ -212,7 +277,7 @@ async def calentar_asistente(
 
 @router.get("/corpus/fuentes", response_model=list[FuenteResponse])
 async def listar_fuentes(
-    _user: CurrentUser = Depends(require_role(*ROLES_CHAT)),
+    _user: CurrentUser = Depends(require_role(*ROLES_CORPUS)),
 ) -> list[dict]:
     async with rag_session() as session:
         filas = (

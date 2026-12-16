@@ -100,6 +100,13 @@ async def _set_local_empresa_ids(
         await session.execute(text("SET LOCAL app.empresa_ids = ''"))
 
 
+async def _set_local_usuario_id(
+    session: AsyncSession, usuario_id: UUID
+) -> None:
+    """Fija el propietario para la RLS de conversaciones (app.usuario_id)."""
+    await session.execute(text(f"SET LOCAL app.usuario_id = '{usuario_id}'"))
+
+
 async def _membresias_de_usuario(
     session: AsyncSession, usuario_id: UUID, empresa_ids: list[UUID]
 ) -> list[Membership]:
@@ -151,6 +158,7 @@ async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
 
             empresa_ids = await _empresas_de_usuario(session, usuario_id)
             await _set_local_empresa_ids(session, empresa_ids)
+            await _set_local_usuario_id(session, usuario_id)
             memberships = await _membresias_de_usuario(
                 session, usuario_id, empresa_ids
             )

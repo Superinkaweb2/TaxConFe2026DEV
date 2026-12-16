@@ -12,6 +12,7 @@ import {
 
 import { AccionesEvaluacion } from "@/components/AccionesEvaluacion";
 import { BrandText } from "@/components/BrandText";
+import { ConversacionesPanel } from "@/components/ConversacionesPanel";
 import { LogoutButton } from "@/components/LogoutButton";
 import { apiFetch } from "@/lib/api";
 import {
@@ -26,6 +27,14 @@ import {
   textoMotivoModo,
 } from "@/lib/asistente";
 import { clearToken, getToken } from "@/lib/auth";
+import {
+  type Conversacion,
+  LIMITE_CONVERSACIONES,
+  LIMITE_MENSAJES,
+  type PaginaConversaciones,
+  type PaginaMensajes,
+  respuestaDesdeGuardado,
+} from "@/lib/conversaciones";
 import { esEspecialista } from "@/lib/evaluaciones";
 import {
   citasDisponibles,
@@ -60,9 +69,29 @@ const MODO_CLASS: Record<string, string> = {
   cronograma: "border-indigo-200 bg-indigo-50 text-indigo-800",
 };
 
-const CONTENEDOR_ASISTENTE = "mx-auto w-full max-w-5xl px-4 sm:px-6";
+const CONTENEDOR_ASISTENTE = "mx-auto w-full max-w-6xl px-4 sm:px-6";
 const REINTENTOS_MAX = 3;
 const ESPERA_REINTENTO_MS = 20_000;
+const ROLES_FUENTES = ["admin", "especialista", "revisor"] as const;
+
+function mapearMensajesGuardados(items: PaginaMensajes["items"]): Mensaje[] {
+  const resultado: Mensaje[] = [];
+  for (const item of items) {
+    if (item.pregunta) {
+      resultado.push({
+        id: `guardado-${item.id}-pregunta`,
+        rol: "usuario",
+        texto: item.pregunta,
+      });
+    }
+    resultado.push({
+      id: `guardado-${item.id}-respuesta`,
+      rol: "asistente",
+      respuesta: respuestaDesdeGuardado(item),
+    });
+  }
+  return resultado;
+}
 
 class ApiError extends Error {
   status: number;
@@ -126,11 +155,11 @@ async function pedir<T>(
   ruta: string,
   token: string,
   signal?: AbortSignal,
+  init: RequestInit = {},
 ): Promise<T> {
-  const response = await apiFetch(ruta, {
-    headers: { Authorization: `Bearer ${token}` },
-    signal,
-  });
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  const response = await apiFetch(ruta, { ...init, headers, signal });
   if (!response.ok) {
     throw new ApiError(
       response.status,
@@ -583,17 +612,41 @@ function AsistentePanel() {
   const [calentando, setCalentando] = useState(true);
   const [estadoEspera, setEstadoEspera] = useState<string | null>(null);
 
+  const [conversaciones, setConversaciones] = useState<Conversacion[]>([]);
+  const [totalConversaciones, setTotalConversaciones] = useState(0);
+  const [conversacionesCargando, setConversacionesCargando] = useState(true);
+  const [cargandoMasConversaciones, setCargandoMasConversaciones] =
+    useState(false);
+  const [conversacionesError, setConversacionesError] = useState<
+    string | null
+  >(null);
+  const [conversacionActivaId, setConversacionActivaId] = useState<
+    string | null
+  >(null);
+  const [cargandoMensajes, setCargandoMensajes] = useState(false);
+  const [cargandoMasMensajes, setCargandoMasMensajes] = useState(false);
+  const [mensajesError, setMensajesError] = useState<string | null>(null);
+  const [totalMensajes, setTotalMensajes] = useState(0);
+  const [mensajesCargados, setMensajesCargados] = useState(0);
+  const [mensajesNuevosSesion, setMensajesNuevosSesion] = useState(0);
+
   const [fuentes, setFuentes] = useState<FuenteCorpus[]>([]);
   const [fuentesCargando, setFuentesCargando] = useState(true);
   const [fuentesError, setFuentesError] = useState<string | null>(null);
 
   const finHistorialRef = useRef<HTMLDivElement | null>(null);
   const solicitudRef = useRef<AbortController | null>(null);
+  const mensajesSolicitudRef = useRef<AbortController | null>(null);
   const secuenciaRef = useRef(0);
 
   const puedeUsar =
     empresa !== null && puedeUsarAsistente(empresa.roles);
   const puedeEvaluar = empresa !== null && esEspecialista(empresa.roles);
+  const puedeVerFuentes =
+    empresa !== null &&
+    empresa.roles.some((rol) =>
+      (ROLES_FUENTES as readonly string[]).includes(rol),
+    );
 
   function nuevoId(): string {
     secuenciaRef.current += 1;
@@ -601,6 +654,7 @@ function AsistentePanel() {
   }
 
   useEffect(() => {
+    if (empresa === null || !puedeVerFuentes) return;
     const token = getToken();
     if (!token) return;
     void apiFetch("/asistente/calentar", {
@@ -609,7 +663,7 @@ function AsistentePanel() {
     }).catch(() => {
       // Calentamiento best-effort: no bloquea la pantalla.
     });
-  }, []);
+  }, [empresa, puedeVerFuentes]);
 
   useEffect(() => {
     let cancelado = false;
@@ -630,6 +684,7 @@ function AsistentePanel() {
         );
         if (cancelado) return;
         setEmpresa(data);
+        setCalentando(true);
       } catch (err) {
         if (cancelado) return;
         if (err instanceof ApiError && err.status === 401) {
@@ -659,7 +714,7 @@ function AsistentePanel() {
   }, [empresaId, router]);
 
   useEffect(() => {
-    if (!puedeUsar) return;
+    if (!puedeVerFuentes) return;
 
     const controller = new AbortController();
     const token = getToken();
@@ -701,11 +756,67 @@ function AsistentePanel() {
 
     void cargarFuentes();
     return () => controller.abort();
-  }, [puedeUsar, router]);
+  }, [puedeVerFuentes, router]);
+
+  useEffect(() => {
+    if (!puedeUsar) return;
+
+    const controller = new AbortController();
+    const token = getToken();
+    if (!token) {
+      router.replace("/login");
+      return () => controller.abort();
+    }
+    const authToken = token;
+
+    async function cargarConversaciones() {
+      setConversacionActivaId(null);
+      setMensajes([]);
+      setMensajesError(null);
+      setTotalMensajes(0);
+      setMensajesCargados(0);
+      setMensajesNuevosSesion(0);
+      setConversacionesCargando(true);
+      setConversacionesError(null);
+      try {
+        const data = await pedir<PaginaConversaciones>(
+          `/empresas/${empresaId}/conversaciones?limit=${LIMITE_CONVERSACIONES}&offset=0`,
+          authToken,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        setConversaciones(data.items);
+        setTotalConversaciones(data.total);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (err instanceof ApiError && err.status === 401) {
+          clearToken();
+          router.replace("/login");
+          return;
+        }
+        if (err instanceof ApiError && err.status === 403) {
+          setConversacionesError(
+            "No tienes permiso para ver las conversaciones de esta empresa.",
+          );
+          return;
+        }
+        setConversacionesError(
+          "No se pudieron cargar tus conversaciones guardadas.",
+        );
+      } finally {
+        if (!controller.signal.aborted) setConversacionesCargando(false);
+      }
+    }
+
+    void cargarConversaciones();
+    return () => controller.abort();
+  }, [empresaId, puedeUsar, router]);
 
   useEffect(() => {
     return () => {
       solicitudRef.current?.abort();
+      mensajesSolicitudRef.current?.abort();
     };
   }, []);
 
@@ -717,9 +828,246 @@ function AsistentePanel() {
     });
   }, [enviando, mensajes]);
 
+  function refrescarConversaciones() {
+    const token = getToken();
+    if (!token) return;
+    void pedir<PaginaConversaciones>(
+      `/empresas/${empresaId}/conversaciones?limit=${LIMITE_CONVERSACIONES}&offset=0`,
+      token,
+    )
+      .then((data) => {
+        setConversaciones(data.items);
+        setTotalConversaciones(data.total);
+        setConversacionesError(null);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 401) {
+          clearToken();
+          router.replace("/login");
+          return;
+        }
+        setConversacionesError(
+          "No se pudo actualizar la lista de conversaciones.",
+        );
+      });
+  }
+
+  async function abrirConversacion(conversacion: Conversacion) {
+    if (enviando || cargandoMensajes) return;
+    const token = getToken();
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+    mensajesSolicitudRef.current?.abort();
+    const controller = new AbortController();
+    mensajesSolicitudRef.current = controller;
+    setConversacionActivaId(conversacion.id);
+    setMensajes([]);
+    setMensajesError(null);
+    setTotalMensajes(0);
+    setMensajesCargados(0);
+    setMensajesNuevosSesion(0);
+    setCargandoMensajes(true);
+    try {
+      const data = await pedir<PaginaMensajes>(
+        `/conversaciones/${conversacion.id}/mensajes?limit=${LIMITE_MENSAJES}&offset=0`,
+        token,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setMensajes(mapearMensajesGuardados(data.items));
+      setMensajesCargados(data.items.length);
+      setTotalMensajes(data.total);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (err instanceof ApiError && err.status === 401) {
+        clearToken();
+        router.replace("/login");
+        return;
+      }
+      if (err instanceof ApiError && err.status === 404) {
+        setMensajesError("La conversación ya no está disponible.");
+        setConversacionActivaId(null);
+        refrescarConversaciones();
+        return;
+      }
+      setMensajesError("No se pudieron cargar los mensajes.");
+    } finally {
+      if (!controller.signal.aborted) setCargandoMensajes(false);
+      if (mensajesSolicitudRef.current === controller) {
+        mensajesSolicitudRef.current = null;
+      }
+    }
+  }
+
+  async function cargarMasMensajes() {
+    if (!conversacionActivaId || cargandoMasMensajes || enviando) return;
+    const token = getToken();
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+    setCargandoMasMensajes(true);
+    try {
+      const data = await pedir<PaginaMensajes>(
+        `/conversaciones/${conversacionActivaId}/mensajes?limit=${LIMITE_MENSAJES}&offset=${mensajesCargados}`,
+        token,
+      );
+      const nuevos = mapearMensajesGuardados(data.items);
+      setMensajes((prev) => {
+        const existentes = new Set(prev.map((mensaje) => mensaje.id));
+        return [
+          ...prev,
+          ...nuevos.filter((mensaje) => !existentes.has(mensaje.id)),
+        ];
+      });
+      setMensajesCargados((prev) => prev + data.items.length);
+      setTotalMensajes(data.total);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearToken();
+        router.replace("/login");
+        return;
+      }
+      setMensajesError("No se pudieron cargar más mensajes.");
+    } finally {
+      setCargandoMasMensajes(false);
+    }
+  }
+
+  async function renombrarConversacion(
+    id: string,
+    titulo: string,
+  ): Promise<string | null> {
+    const token = getToken();
+    if (!token) {
+      router.replace("/login");
+      return "La sesión expiró. Vuelve a iniciar sesión.";
+    }
+    try {
+      const actualizada = await pedir<Conversacion>(
+        `/conversaciones/${id}`,
+        token,
+        undefined,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ titulo }),
+        },
+      );
+      setConversaciones((prev) =>
+        prev.map((item) => (item.id === id ? actualizada : item)),
+      );
+      return null;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearToken();
+        router.replace("/login");
+        return "La sesión expiró. Vuelve a iniciar sesión.";
+      }
+      return err instanceof ApiError
+        ? err.message
+        : "No se pudo renombrar la conversación.";
+    }
+  }
+
+  async function eliminarConversacion(id: string): Promise<string | null> {
+    const token = getToken();
+    if (!token) {
+      router.replace("/login");
+      return "La sesión expiró. Vuelve a iniciar sesión.";
+    }
+    try {
+      await pedir<{ id: string; eliminada_en: string }>(
+        `/conversaciones/${id}`,
+        token,
+        undefined,
+        { method: "DELETE" },
+      );
+      setConversaciones((prev) => prev.filter((item) => item.id !== id));
+      setTotalConversaciones((prev) => Math.max(0, prev - 1));
+      if (conversacionActivaId === id) {
+        mensajesSolicitudRef.current?.abort();
+        setConversacionActivaId(null);
+        setMensajes([]);
+        setMensajesError(null);
+        setTotalMensajes(0);
+        setMensajesCargados(0);
+        setMensajesNuevosSesion(0);
+        setCargandoMensajes(false);
+      }
+      return null;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearToken();
+        router.replace("/login");
+        return "La sesión expiró. Vuelve a iniciar sesión.";
+      }
+      return err instanceof ApiError
+        ? err.message
+        : "No se pudo eliminar la conversación.";
+    }
+  }
+
+  function nuevaConversacion() {
+    if (enviando || cargandoMensajes) return;
+    mensajesSolicitudRef.current?.abort();
+    setConversacionActivaId(null);
+    setMensajes([]);
+    setMensajesError(null);
+    setTotalMensajes(0);
+    setMensajesCargados(0);
+    setMensajesNuevosSesion(0);
+    setCargandoMensajes(false);
+  }
+
+  async function cargarMasConversaciones() {
+    if (cargandoMasConversaciones || enviando) return;
+    const token = getToken();
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+    setCargandoMasConversaciones(true);
+    try {
+      const data = await pedir<PaginaConversaciones>(
+        `/empresas/${empresaId}/conversaciones?limit=${LIMITE_CONVERSACIONES}&offset=${conversaciones.length}`,
+        token,
+      );
+      setConversaciones((prev) => {
+        const existentes = new Set(prev.map((item) => item.id));
+        return [
+          ...prev,
+          ...data.items.filter((item) => !existentes.has(item.id)),
+        ];
+      });
+      setTotalConversaciones(data.total);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearToken();
+        router.replace("/login");
+        return;
+      }
+      setConversacionesError(
+        "No se pudieron cargar más conversaciones.",
+      );
+    } finally {
+      setCargandoMasConversaciones(false);
+    }
+  }
+
   async function consultar(texto: string) {
     const limpio = texto.trim();
-    if (!limpio || enviando || !puedeUsar || solicitudRef.current) return;
+    if (
+      !limpio ||
+      enviando ||
+      cargandoMensajes ||
+      !puedeUsar ||
+      solicitudRef.current
+    )
+      return;
 
     const token = getToken();
     if (!token) {
@@ -749,13 +1097,17 @@ function AsistentePanel() {
 
         let response: Response;
         try {
+          const cuerpo: Record<string, unknown> = { pregunta: limpio };
+          if (conversacionActivaId) {
+            cuerpo.conversacion_id = conversacionActivaId;
+          }
           response = await apiFetch(`/empresas/${empresaId}/chat`, {
             method: "POST",
             headers: {
               Authorization: `Bearer ${token}`,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ pregunta: limpio }),
+            body: JSON.stringify(cuerpo),
             signal: controller.signal,
           });
         } catch (err) {
@@ -792,11 +1144,33 @@ function AsistentePanel() {
         const data = (await response.json()) as RespuestaAsistente;
         if (controller.signal.aborted) return;
         setCalentando(false);
-        const idAsistente = nuevoId();
+        const idStored = data.consulta_ia_id ?? null;
+        const idAsistente = idStored
+          ? `guardado-${idStored}-respuesta`
+          : nuevoId();
+        const idUsuarioFinal = idStored
+          ? `guardado-${idStored}-pregunta`
+          : idUsuario;
         setMensajes((prev) => [
-          ...prev,
+          ...prev.map((mensaje) =>
+            mensaje.id === idUsuario
+              ? { ...mensaje, id: idUsuarioFinal }
+              : mensaje,
+          ),
           { id: idAsistente, rol: "asistente", respuesta: data },
         ]);
+        if (data.conversacion_id) {
+          if (conversacionActivaId !== data.conversacion_id) {
+            setConversacionActivaId(data.conversacion_id);
+            setMensajesCargados(0);
+            setMensajesNuevosSesion(1);
+            setTotalMensajes(1);
+          } else {
+            setMensajesNuevosSesion((prev) => prev + 1);
+            setTotalMensajes((prev) => prev + 1);
+          }
+        }
+        refrescarConversaciones();
         return;
       }
     } catch (err) {
@@ -867,8 +1241,8 @@ function AsistentePanel() {
           </h2>
           <p className="mt-2 text-sm text-amber-900">
             No tienes acceso a esta empresa o tu rol no permite usar el
-            asistente. El asistente está disponible solo para administradores,
-            especialistas y revisores de FF.
+            asistente. El asistente está disponible para clientes,
+            administradores, especialistas y revisores de la empresa.
           </p>
         </section>
       </main>
@@ -936,8 +1310,8 @@ function AsistentePanel() {
             No tienes permiso para usar el asistente
           </h2>
           <p className="mt-2 text-sm text-amber-900">
-            El asistente está disponible solo para administradores,
-            especialistas y revisores de FF. Si necesitas una consulta
+            El asistente está disponible para clientes, administradores,
+            especialistas y revisores de la empresa. Si necesitas una consulta
             tributaria, contacta a tu asesor.
           </p>
         </section>
@@ -971,12 +1345,12 @@ function AsistentePanel() {
               </p>
             </div>
             <span className="inline-flex w-fit rounded-full border border-zinc-200 bg-white px-3 py-1 text-xs font-medium text-zinc-600">
-              Historial de esta sesión
+              Historial guardado
             </span>
           </div>
         </header>
 
-        {calentando ? (
+        {calentando && puedeVerFuentes ? (
           <div
             role="status"
             data-testid="calentando"
@@ -986,96 +1360,151 @@ function AsistentePanel() {
           </div>
         ) : null}
 
-        <FuentesPanel
-          fuentes={fuentes}
-          cargando={fuentesCargando}
-          error={fuentesError}
-        />
+        <div className="mt-6 grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-start">
+          <ConversacionesPanel
+            conversaciones={conversaciones}
+            total={totalConversaciones}
+            activaId={conversacionActivaId}
+            cargando={conversacionesCargando}
+            cargandoMas={cargandoMasConversaciones}
+            error={conversacionesError}
+            deshabilitado={enviando || cargandoMensajes}
+            onNueva={nuevaConversacion}
+            onAbrir={(conversacion) => void abrirConversacion(conversacion)}
+            onRenombrar={renombrarConversacion}
+            onEliminar={eliminarConversacion}
+            onCargarMas={() => void cargarMasConversaciones()}
+          />
 
-        <section
-          data-testid="historial"
-          aria-live="polite"
-          aria-label="Historial de la consulta"
-          className="mt-6 space-y-4"
-        >
-          {mensajes.length === 0 && !enviando ? (
-            <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
-              <h2 className="text-lg font-semibold text-zinc-950">
-                Consulta normativa con fuentes verificables
-              </h2>
-              <p className="mt-2 text-sm text-zinc-600">
-                Pregunta por normativa, informes o RTF. El asistente responde
-                solo con fuentes citables o se abstiene si no hay evidencia
-                suficiente.
-              </p>
-              <p className="mt-4 text-sm font-medium text-zinc-800">
-                Prueba con una de estas preguntas:
-              </p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {PREGUNTAS_SUGERIDAS.map((sugerida) => (
-                  <button
-                    key={sugerida}
-                    type="button"
-                    disabled={enviando}
-                    onClick={() => void consultar(sugerida)}
-                    className="rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-left text-sm text-zinc-800 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {sugerida}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
+          <div className="min-w-0">
+            {puedeVerFuentes ? (
+              <FuentesPanel
+                fuentes={fuentes}
+                cargando={fuentesCargando}
+                error={fuentesError}
+              />
+            ) : null}
 
-          {mensajes.map((mensaje) => {
-            if (mensaje.rol === "usuario") {
-              return (
-                <div key={mensaje.id} className="flex justify-end">
-                  <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-zinc-950 px-4 py-3 text-sm text-white shadow-sm">
-                    <p className="whitespace-pre-wrap">{mensaje.texto}</p>
+            <section
+              data-testid="historial"
+              aria-live="polite"
+              aria-label="Historial de la consulta"
+              className="mt-6 space-y-4"
+            >
+              {cargandoMensajes ? (
+                <div className="rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-600 shadow-sm">
+                  Cargando mensajes...
+                </div>
+              ) : null}
+
+              {mensajesError ? (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                >
+                  {mensajesError}
+                </div>
+              ) : null}
+
+              {!cargandoMensajes &&
+              mensajes.length === 0 &&
+              !enviando &&
+              !mensajesError ? (
+                <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
+                  <h2 className="text-lg font-semibold text-zinc-950">
+                    Consulta normativa con fuentes verificables
+                  </h2>
+                  <p className="mt-2 text-sm text-zinc-600">
+                    Pregunta por normativa, informes o RTF. El asistente
+                    responde solo con fuentes citables o se abstiene si no hay
+                    evidencia suficiente.
+                  </p>
+                  <p className="mt-4 text-sm font-medium text-zinc-800">
+                    Prueba con una de estas preguntas:
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {PREGUNTAS_SUGERIDAS.map((sugerida) => (
+                      <button
+                        key={sugerida}
+                        type="button"
+                        disabled={enviando}
+                        onClick={() => void consultar(sugerida)}
+                        className="rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-left text-sm text-zinc-800 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {sugerida}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              );
-            }
-            if (mensaje.rol === "asistente") {
-              return (
-                <RespuestaCard
-                  key={mensaje.id}
-                  respuesta={mensaje.respuesta}
-                  idMensaje={mensaje.id}
-                  onConfirmarConsulta={(texto) => void consultar(texto)}
-                  consultando={enviando}
-                  evaluable={puedeEvaluar}
-                  empresaId={empresaId}
-                />
-              );
-            }
-            return (
-              <div
-                key={mensaje.id}
-                role="alert"
-                className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-              >
-                <p className="font-semibold">
-                  No se pudo completar la consulta
-                </p>
-                <p className="mt-1">{mensaje.texto}</p>
-              </div>
-            );
-          })}
+              ) : null}
 
-          {enviando ? (
-            <div
-              data-testid="consultando"
-              className="flex items-center gap-2 rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-600 shadow-sm"
-            >
-              <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-500" />
-              {estadoEspera ?? "Consultando fuentes..."}
-            </div>
-          ) : null}
+              {mensajes.map((mensaje) => {
+                if (mensaje.rol === "usuario") {
+                  return (
+                    <div key={mensaje.id} className="flex justify-end">
+                      <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-zinc-950 px-4 py-3 text-sm text-white shadow-sm">
+                        <p className="whitespace-pre-wrap">{mensaje.texto}</p>
+                      </div>
+                    </div>
+                  );
+                }
+                if (mensaje.rol === "asistente") {
+                  return (
+                    <RespuestaCard
+                      key={mensaje.id}
+                      respuesta={mensaje.respuesta}
+                      idMensaje={mensaje.id}
+                      onConfirmarConsulta={(texto) => void consultar(texto)}
+                      consultando={enviando}
+                      evaluable={puedeEvaluar}
+                      empresaId={empresaId}
+                    />
+                  );
+                }
+                return (
+                  <div
+                    key={mensaje.id}
+                    role="alert"
+                    className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                  >
+                    <p className="font-semibold">
+                      No se pudo completar la consulta
+                    </p>
+                    <p className="mt-1">{mensaje.texto}</p>
+                  </div>
+                );
+              })}
 
-          <div ref={finHistorialRef} />
-        </section>
+              {!cargandoMensajes &&
+              conversacionActivaId &&
+              mensajesCargados + mensajesNuevosSesion < totalMensajes ? (
+                <button
+                  type="button"
+                  data-testid="cargar-mas-mensajes"
+                  onClick={() => void cargarMasMensajes()}
+                  disabled={cargandoMasMensajes || enviando}
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {cargandoMasMensajes
+                    ? "Cargando mensajes..."
+                    : "Cargar más mensajes"}
+                </button>
+              ) : null}
+
+              {enviando ? (
+                <div
+                  data-testid="consultando"
+                  className="flex items-center gap-2 rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-600 shadow-sm"
+                >
+                  <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-500" />
+                  {estadoEspera ?? "Consultando fuentes..."}
+                </div>
+              ) : null}
+
+              <div ref={finHistorialRef} />
+            </section>
+          </div>
+        </div>
 
         <footer className="fixed inset-x-0 bottom-0 z-20 border-t border-zinc-200 bg-zinc-50/95 backdrop-blur">
           <form
@@ -1105,7 +1534,9 @@ function AsistentePanel() {
               <button
                 type="submit"
                 data-testid="enviar"
-                disabled={enviando || !pregunta.trim()}
+                disabled={
+                  enviando || cargandoMensajes || !pregunta.trim()
+                }
                 className="h-12 rounded-xl bg-zinc-950 px-5 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {enviando ? "Consultando..." : "Consultar"}
@@ -1114,7 +1545,8 @@ function AsistentePanel() {
             <p id="aviso-asistente" className="mt-2 text-xs leading-5 text-zinc-500">
               El asistente solo lee fuentes. Toda respuesta es un borrador que
               requiere revisión humana; no presenta declaraciones, no paga y no
-              envía nada al cliente. El historial se borra al recargar la página.
+              envía nada al cliente. Tus conversaciones se guardan en tu
+              historial privado y puedes eliminarlas desde el panel lateral.
             </p>
           </form>
         </footer>

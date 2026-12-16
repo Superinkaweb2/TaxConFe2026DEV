@@ -293,7 +293,7 @@ def api():
     secrets=[secreto],
     timeout=900,
 )
-def migrar() -> None:
+def migrar(seed: bool = False) -> None:
     """Aplica migraciones reales y crea superadmins indicados."""
     entorno = dict(__import__("os").environ)
     entorno["PYTHONPATH"] = BACKEND_REMOTO
@@ -303,12 +303,13 @@ def migrar() -> None:
         env=entorno,
         check=True,
     )
-    subprocess.run(
-        [sys.executable, "scripts/seed.py"],
-        cwd=BACKEND_REMOTO,
-        env=entorno,
-        check=True,
-    )
+    if seed:
+        subprocess.run(
+            [sys.executable, "scripts/seed.py"],
+            cwd=BACKEND_REMOTO,
+            env=entorno,
+            check=True,
+        )
 
     correos = entorno.get("SUPERADMIN_EMAILS", "").strip()
     if correos:
