@@ -2,6 +2,7 @@
 
 import ipaddress
 import json
+import logging
 from datetime import date
 from typing import Any
 from uuid import UUID, uuid4
@@ -26,6 +27,7 @@ from app.rag.retrieve import NIVEL_ETIQUETAS
 from app.rag.service import ProveedoresRAG, responder
 
 router = APIRouter(tags=["rag"])
+logger = logging.getLogger(__name__)
 # El catálogo de fuentes y el calentamiento siguen reservados a roles internos.
 ROLES_CORPUS = (ROL_ADMIN, ROL_ESPECIALISTA, ROL_REVISOR)
 
@@ -248,15 +250,26 @@ async def consultar_chat(
         proveedores,
         rag_engine,
     )
-    consulta_id, conversacion_id = await _auditar_consulta(
-        request,
-        user,
-        empresa_id,
-        payload.pregunta,
-        resultado,
-        proveedores.llm.model,
-        payload.conversacion_id,
-    )
+    try:
+        consulta_id, conversacion_id = await _auditar_consulta(
+            request,
+            user,
+            empresa_id,
+            payload.pregunta,
+            resultado,
+            proveedores.llm.model,
+            payload.conversacion_id,
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        # La respuesta ya está calculada: un fallo al auditar no debe perderla
+        # ni devolver 500 al usuario. Queda registrado en el log.
+        logger.exception(
+            "No se pudo guardar la consulta en consulta_ia; "
+            "se devuelve la respuesta sin conversacion_id."
+        )
+        return {**resultado, "consulta_ia_id": None}
     return {
         **resultado,
         "consulta_ia_id": str(consulta_id),

@@ -72,6 +72,7 @@ const MODO_CLASS: Record<string, string> = {
 const CONTENEDOR_ASISTENTE = "mx-auto w-full max-w-6xl px-4 sm:px-6";
 const REINTENTOS_MAX = 3;
 const ESPERA_REINTENTO_MS = 20_000;
+const HISTORIAL_STORAGE_KEY = "taxconfe.historial-abierto";
 const ROLES_FUENTES = ["admin", "especialista", "revisor"] as const;
 
 function mapearMensajesGuardados(items: PaginaMensajes["items"]): Mensaje[] {
@@ -103,11 +104,31 @@ class ApiError extends Error {
   }
 }
 
-function esErrorReintentable(err: unknown): boolean {
+function esErrorCalentando(err: unknown): boolean {
+  // Solo un arranque en frío del modelo (timeout o pasarela sin disponibilidad)
+  // justifica reintentar y mostrar el aviso de calentamiento.
+  return err instanceof ApiError && [408, 503, 504].includes(err.status);
+}
+
+function mensajeErrorConsulta(err: unknown): string {
   if (err instanceof ApiError) {
-    return [408, 502, 503, 504].includes(err.status);
+    if (esErrorCalentando(err)) {
+      return "El modelo no terminó de arrancar a tiempo. Espera unos minutos y vuelve a intentar.";
+    }
+    if (err.status === 500) {
+      return "El asistente tuvo un error interno (500). Vuelve a intentarlo en unos momentos.";
+    }
+    if (err.status === 404) {
+      return "La conversación ya no está disponible. Crea una nueva conversación.";
+    }
+    if (err.status === 400 || err.status === 422) {
+      return err.message && err.message !== "La API devolvió un error."
+        ? err.message
+        : "La consulta no es válida. Revisa la pregunta e inténtalo de nuevo.";
+    }
+    return `No se pudo completar la consulta (error ${err.status}). Inténtalo de nuevo más tarde.`;
   }
-  return err instanceof TypeError;
+  return "No se pudo conectar con el asistente. Revisa tu conexión e inténtalo de nuevo.";
 }
 
 function esperar(ms: number, signal: AbortSignal): Promise<void> {
@@ -611,6 +632,7 @@ function AsistentePanel() {
   const [enviando, setEnviando] = useState(false);
   const [calentando, setCalentando] = useState(true);
   const [estadoEspera, setEstadoEspera] = useState<string | null>(null);
+  const [historialAbierto, setHistorialAbierto] = useState(false);
 
   const [conversaciones, setConversaciones] = useState<Conversacion[]>([]);
   const [totalConversaciones, setTotalConversaciones] = useState(0);
@@ -664,6 +686,46 @@ function AsistentePanel() {
       // Calentamiento best-effort: no bloquea la pantalla.
     });
   }, [empresa, puedeVerFuentes]);
+
+  useEffect(() => {
+    let guardado: string | null = null;
+    try {
+      guardado = window.localStorage.getItem(HISTORIAL_STORAGE_KEY);
+    } catch {
+      guardado = null;
+    }
+    if (guardado === "1") {
+      setHistorialAbierto(true);
+      return;
+    }
+    if (guardado === "0") {
+      setHistorialAbierto(false);
+      return;
+    }
+    // Sin preferencia guardada: abierto en escritorio, cerrado en pantallas chicas.
+    setHistorialAbierto(window.matchMedia("(min-width: 1024px)").matches);
+  }, []);
+
+  function guardarPreferenciaHistorial(abierto: boolean) {
+    try {
+      window.localStorage.setItem(HISTORIAL_STORAGE_KEY, abierto ? "1" : "0");
+    } catch {
+      // Sin almacenamiento local: el estado sigue valiendo en esta sesión.
+    }
+  }
+
+  function alternarHistorial() {
+    setHistorialAbierto((prev) => {
+      const siguiente = !prev;
+      guardarPreferenciaHistorial(siguiente);
+      return siguiente;
+    });
+  }
+
+  function cerrarHistorial() {
+    guardarPreferenciaHistorial(false);
+    setHistorialAbierto(false);
+  }
 
   useEffect(() => {
     let cancelado = false;
@@ -1112,7 +1174,7 @@ function AsistentePanel() {
           });
         } catch (err) {
           if (controller.signal.aborted) return;
-          if (esErrorReintentable(err) && intento < REINTENTOS_MAX) {
+          if (esErrorCalentando(err) && intento < REINTENTOS_MAX) {
             continue;
           }
           throw err;
@@ -1135,7 +1197,7 @@ function AsistentePanel() {
             response.status,
             detalle ?? "No se pudo consultar el asistente.",
           );
-          if (esErrorReintentable(error) && intento < REINTENTOS_MAX) {
+          if (esErrorCalentando(error) && intento < REINTENTOS_MAX) {
             continue;
           }
           throw error;
@@ -1180,14 +1242,7 @@ function AsistentePanel() {
       ) {
         return;
       }
-      let textoError =
-        "No se pudo consultar el asistente. Revisa la conexión con la API.";
-      if (err instanceof ApiError) {
-        textoError = err.message;
-      } else if (esErrorReintentable(err)) {
-        textoError =
-          "El modelo sigue calentando. Espera unos minutos y vuelve a intentar.";
-      }
+      const textoError = mensajeErrorConsulta(err);
       const idError = nuevoId();
       setMensajes((prev) => [
         ...prev,
@@ -1344,9 +1399,32 @@ function AsistentePanel() {
                 nada al cliente.
               </p>
             </div>
-            <span className="inline-flex w-fit rounded-full border border-zinc-200 bg-white px-3 py-1 text-xs font-medium text-zinc-600">
-              Historial guardado
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex w-fit rounded-full border border-zinc-200 bg-white px-3 py-1 text-xs font-medium text-zinc-600">
+                Historial guardado
+              </span>
+              <button
+                type="button"
+                data-testid="toggle-historial"
+                aria-expanded={historialAbierto}
+                aria-controls="panel-conversaciones"
+                onClick={alternarHistorial}
+                className="inline-flex w-fit items-center gap-1.5 rounded-full border border-zinc-300 bg-white px-3 py-1 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                >
+                  <path d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+                {historialAbierto ? "Ocultar historial" : "Mostrar historial"}
+              </button>
+            </div>
           </div>
         </header>
 
@@ -1360,23 +1438,33 @@ function AsistentePanel() {
           </div>
         ) : null}
 
-        <div className="mt-6 grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-start">
-          <ConversacionesPanel
-            conversaciones={conversaciones}
-            total={totalConversaciones}
-            activaId={conversacionActivaId}
-            cargando={conversacionesCargando}
-            cargandoMas={cargandoMasConversaciones}
-            error={conversacionesError}
-            deshabilitado={enviando || cargandoMensajes}
-            onNueva={nuevaConversacion}
-            onAbrir={(conversacion) => void abrirConversacion(conversacion)}
-            onRenombrar={renombrarConversacion}
-            onEliminar={eliminarConversacion}
-            onCargarMas={() => void cargarMasConversaciones()}
-          />
+        <div className="mt-6 flex flex-col gap-6 lg:flex-row lg:items-start">
+          {historialAbierto ? (
+            <>
+              <div
+                aria-hidden="true"
+                onClick={cerrarHistorial}
+                className="fixed inset-0 z-30 bg-zinc-950/30 lg:hidden"
+              />
+              <ConversacionesPanel
+                conversaciones={conversaciones}
+                total={totalConversaciones}
+                activaId={conversacionActivaId}
+                cargando={conversacionesCargando}
+                cargandoMas={cargandoMasConversaciones}
+                error={conversacionesError}
+                deshabilitado={enviando || cargandoMensajes}
+                onNueva={nuevaConversacion}
+                onAbrir={(conversacion) => void abrirConversacion(conversacion)}
+                onRenombrar={renombrarConversacion}
+                onEliminar={eliminarConversacion}
+                onCargarMas={() => void cargarMasConversaciones()}
+                onCerrar={cerrarHistorial}
+              />
+            </>
+          ) : null}
 
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             {puedeVerFuentes ? (
               <FuentesPanel
                 fuentes={fuentes}
