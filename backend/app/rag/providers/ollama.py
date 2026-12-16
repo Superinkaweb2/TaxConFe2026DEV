@@ -10,6 +10,7 @@ from app.rag.providers.base import (
     ProveedorNoDisponibleError,
     ProveedorRespuestaInvalidaError,
     ProveedorTimeoutError,
+    SEMILLA_GENERACION,
     quitar_bloques_think,
     validar_embeddings,
 )
@@ -171,7 +172,12 @@ class OllamaLLMProvider:
                 "stream": False,
                 "think": self.think,
                 "keep_alive": self.keep_alive,
-                "options": {"temperature": 0, "num_ctx": self.num_ctx, "num_predict": 1},
+                "options": {
+                    "temperature": 0,
+                    "seed": SEMILLA_GENERACION,
+                    "num_ctx": self.num_ctx,
+                    "num_predict": 1,
+                },
             }
             async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
                 await self._pedir(
@@ -190,7 +196,11 @@ class OllamaLLMProvider:
             "think": self.think,
             "format": schema,
             "keep_alive": self.keep_alive,
-            "options": {"temperature": 0, "num_ctx": self.num_ctx},
+            "options": {
+                "temperature": 0,
+                "seed": SEMILLA_GENERACION,
+                "num_ctx": self.num_ctx,
+            },
         }
         async with self._semaforo:
             await self._calentar()

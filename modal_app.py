@@ -16,6 +16,7 @@ CLI Modal (PowerShell):
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -30,6 +31,48 @@ CORPUS_REMOTO = "/root/corpus"
 
 NOMBRE_APP = "tax-con-fe"
 NOMBRE_SECRETO = "chullpi-env"
+
+# Valores por defecto = comportamiento y costo actuales. Cada escalado se
+# puede fijar con una variable del secret `chullpi-env`. Modal aplica estos
+# parámetros al desplegar (no en tiempo de ejecución) y los secretos de Modal
+# son de solo escritura para el cliente: por eso la variable debe estar
+# exportada en la sesión que ejecuta `modal deploy`.
+#
+# Importante: `MODAL_LLM_MIN_CONTAINERS=0` mantiene la GPU APAGADA cuando no
+# hay consultas (scale-to-zero): el contenedor T4 se enciende solo al llegar
+# una consulta y se apaga pasado `scaledown_window`. Subirlo a 1 dejaría la
+# GPU 24/7 encendida, con costo continuo; es una decisión manual y explícita,
+# no el valor por defecto.
+ESCALADO_POR_DEFECTO: dict[str, int] = {
+    "MODAL_API_SCALEDOWN_WINDOW": 60,
+    "MODAL_LLM_SCALEDOWN_WINDOW": 300,
+    "MODAL_LLM_MIN_CONTAINERS": 0,
+    "MODAL_API_MAX_CONTAINERS": 1,
+    "MODAL_LLM_MAX_CONTAINERS": 1,
+}
+
+
+def _entero_secret(nombre: str) -> int:
+    """Lee un entero del entorno de despliegue; si no está, usa el valor actual."""
+    defecto = ESCALADO_POR_DEFECTO[nombre]
+    valor = os.environ.get(nombre, "").strip()
+    if not valor:
+        return defecto
+    try:
+        return int(valor)
+    except ValueError:
+        print(
+            f"[modal_app] {nombre}='{valor}' no es un entero; "
+            f"se usa el valor por defecto {defecto}."
+        )
+        return defecto
+
+
+API_SCALEDOWN_WINDOW = _entero_secret("MODAL_API_SCALEDOWN_WINDOW")
+LLM_SCALEDOWN_WINDOW = _entero_secret("MODAL_LLM_SCALEDOWN_WINDOW")
+LLM_MIN_CONTAINERS = _entero_secret("MODAL_LLM_MIN_CONTAINERS")
+API_MAX_CONTAINERS = _entero_secret("MODAL_API_MAX_CONTAINERS")
+LLM_MAX_CONTAINERS = _entero_secret("MODAL_LLM_MAX_CONTAINERS")
 
 
 def _ignorar(ruta: Path) -> bool:
@@ -109,8 +152,9 @@ secreto = modal.Secret.from_name(NOMBRE_SECRETO)
     memory=8192,
     timeout=600,
     # Presentación: 5 min para tolerar el arranque en frío. Volver a 120 al terminar.
-    scaledown_window=300,
-    max_containers=1,
+    scaledown_window=LLM_SCALEDOWN_WINDOW,
+    min_containers=LLM_MIN_CONTAINERS,
+    max_containers=LLM_MAX_CONTAINERS,
 )
 class Llm:
     """LLM/embeddings en GPU.
@@ -121,13 +165,18 @@ class Llm:
 
     @modal.enter()
     def iniciar(self) -> None:
-        import os
         import subprocess
         import time
 
         import requests
 
-        self._proc = subprocess.Popen(["ollama", "serve"])
+        self._calentado = False
+        # Slots paralelos de Ollama: 1 = comportamiento actual (una consulta a
+        # la vez). Se puede subir con la variable OLLAMA_NUM_PARALLEL del secret.
+        paralelos = os.environ.get("OLLAMA_NUM_PARALLEL", "1").strip() or "1"
+        entorno = dict(os.environ)
+        entorno["OLLAMA_NUM_PARALLEL"] = paralelos
+        self._proc = subprocess.Popen(["ollama", "serve"], env=entorno)
         for _ in range(120):
             try:
                 r = requests.get("http://127.0.0.1:11434/api/tags", timeout=2)
@@ -157,10 +206,15 @@ class Llm:
         # Carga real de ambos modelos y primer procesamiento, para que el
         # arranque en frío ocurra aquí y no en la primera pregunta.
         self._calentar_modelos()
+        self._calentado = True
 
     def _calentar_modelos(self) -> None:
+        """Precalienta los modelos una sola vez (en el arranque del contenedor)."""
         import os
         import requests
+
+        if getattr(self, "_calentado", False):
+            return
 
         # Embeddings cortos; nomic-embed-text solo soporta 2048 de contexto.
         requests.post(
@@ -189,6 +243,7 @@ class Llm:
                 "keep_alive": "10m",
                 "options": {
                     "temperature": 0,
+                    "seed": 42,
                     "num_ctx": num_ctx,
                     "num_predict": 8,
                 },
@@ -198,9 +253,13 @@ class Llm:
 
     @modal.method()
     def warmup(self) -> str:
-        """Precarga modelos y el primer prompt; lo invoca la API al abrir el chat."""
-        self._calentar_modelos()
-        return "ok"
+        """Confirma el estado del contenedor: no vuelve a calentar los modelos.
+
+        El calentamiento real ocurre en `iniciar` (una sola vez por
+        contenedor), así que `/asistente/calentar` no relanza nada si ya está
+        caliente.
+        """
+        return "caliente" if getattr(self, "_calentado", False) else "iniciando"
 
     @modal.method()
     def chat(
@@ -210,6 +269,7 @@ class Llm:
         think: bool = False,
         num_ctx: int | None = None,
         timeout_seconds: float = 120.0,
+        seed: int | None = None,
     ) -> dict:
         import os
         import requests
@@ -226,6 +286,8 @@ class Llm:
             "keep_alive": "5m",
             "options": {"temperature": 0, "num_ctx": num_ctx},
         }
+        if seed is not None:
+            payload["options"]["seed"] = int(seed)
         if schema is not None:
             payload["format"] = schema
         resp = requests.post(
@@ -274,8 +336,8 @@ class Llm:
     cpu=1,
     memory=2048,
     timeout=300,
-    scaledown_window=60,
-    max_containers=1,
+    scaledown_window=API_SCALEDOWN_WINDOW,
+    max_containers=API_MAX_CONTAINERS,
 )
 @modal.asgi_app()
 def api():

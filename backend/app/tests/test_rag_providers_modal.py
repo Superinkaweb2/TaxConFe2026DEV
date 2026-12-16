@@ -10,6 +10,7 @@ import pytest
 from app.api.rag import calentar_asistente
 from app.rag.providers.base import (
     ProveedorContextoExcedidoError,
+    SEMILLA_GENERACION,
     quitar_bloques_think,
 )
 from app.rag.providers.modal import ModalLLMProvider, _clasificar_error, _extraer_json
@@ -72,6 +73,9 @@ def test_ollama_descarta_think_antes_de_parsear() -> None:
 
 
 def test_calentar_hace_spawn_sin_esperar(monkeypatch) -> None:
+    from app.rag.providers import modal as modal_provider
+
+    modal_provider._ESTADO_CALENTAMIENTO["momento"] = 0.0
     llamadas: list[str] = []
 
     class Warmup:
@@ -89,6 +93,56 @@ def test_calentar_hace_spawn_sin_esperar(monkeypatch) -> None:
     proveedor = ModalLLMProvider("tax-con-fe", "Llm", "modelo")
     asyncio.run(proveedor._calentar())
     assert llamadas == ["spawn"]
+
+
+def test_calentar_no_relanza_si_ya_esta_caliente(monkeypatch) -> None:
+    """Un segundo /asistente/calentar no vuelve a lanzar el calentamiento."""
+    from app.rag.providers import modal as modal_provider
+
+    modal_provider._ESTADO_CALENTAMIENTO["momento"] = 0.0
+    llamadas: list[str] = []
+
+    class Warmup:
+        def spawn(self) -> None:
+            llamadas.append("spawn")
+
+    class Cliente:
+        warmup = Warmup()
+
+    fake_modal = types.SimpleNamespace(
+        Cls=types.SimpleNamespace(from_name=lambda *_args: lambda: Cliente())
+    )
+    monkeypatch.setitem(sys.modules, "modal", fake_modal)
+
+    proveedor = ModalLLMProvider("tax-con-fe", "Llm", "modelo")
+    asyncio.run(proveedor._calentar())
+    asyncio.run(proveedor._calentar())
+    assert llamadas == ["spawn"]
+
+
+def test_chat_envia_semilla_fija(monkeypatch) -> None:
+    """La redacción usa temperatura 0 y semilla fija (misma pregunta, misma salida)."""
+    received: dict = {}
+
+    class Chat:
+        def remote(self, **kwargs):
+            received.update(kwargs)
+            return {"content": '{"respuesta": "ok"}'}
+
+    class Cliente:
+        def __init__(self) -> None:
+            self.chat = Chat()
+
+    cliente = Cliente()
+    fake_modal = types.SimpleNamespace(
+        Cls=types.SimpleNamespace(from_name=lambda *_args: lambda: cliente)
+    )
+    monkeypatch.setitem(sys.modules, "modal", fake_modal)
+
+    proveedor = ModalLLMProvider("tax-con-fe", "Llm", "modelo")
+    asyncio.run(proveedor.generate("sistema", "pregunta", {}))
+
+    assert received["seed"] == SEMILLA_GENERACION
 
 
 def test_calentar_no_falla_si_modal_no_responde(monkeypatch) -> None:

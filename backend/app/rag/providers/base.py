@@ -3,6 +3,9 @@ from typing import Protocol
 
 
 EMBEDDING_DIMENSIONES = 768
+# Semilla fija de generación: con temperatura 0, la misma pregunta produce la
+# misma redacción (salvo que el motor no soporte semillas).
+SEMILLA_GENERACION = 42
 
 _PATRON_THINK = re.compile(
     r"<think(?:ing)?\b[^>]*>.*?</think(?:ing)?\s*>",

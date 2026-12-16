@@ -452,7 +452,97 @@ async def test_resolver_enlace_desconocido_no_inventa_url(
     resultado = await resolver_enlace("dame el enlace de la sección zzz inventada")
     assert resultado.encontrado is False
     assert resultado.url is None
+    assert "No encontré ese enlace" in resultado.respuesta
     assert "No inventaré una URL" in resultado.respuesta
+    assert "Secciones más parecidas" in resultado.respuesta
+
+
+# --- Portal de SUNAT: atajo con typos y palabras de más ----------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "pregunta",
+    [
+        "dame el link de sunat, rapido",
+        "damee el link de sunat!",
+        "link sunat porfa",
+        "send me sunat link asap",
+        "me da o link da sunat rapido",
+        "linkk de sunnat",
+    ],
+)
+async def test_solicitud_de_sunat_devuelve_el_portal(
+    pregunta: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def no_red(*_args, **_kwargs):
+        raise AssertionError("El portal sembrado no debe consultar la red")
+
+    monkeypatch.setattr("app.rag.web.obtener_secciones", no_red)
+    monkeypatch.setattr("app.rag.web._resultados_gobpe", no_red)
+    monkeypatch.setattr("app.rag.web._resultados_bing", no_red)
+
+    assert es_solicitud_enlace(pregunta) is not None
+    resultado = await resolver_enlace(pregunta)
+    assert resultado.encontrado is True
+    assert resultado.url == "https://www.sunat.gob.pe"
+
+
+@pytest.mark.asyncio
+async def test_otra_seccion_no_se_confunde_con_el_portal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def no_red(*_args, **_kwargs):
+        raise AssertionError("La semilla de clave SOL no debe consultar la red")
+
+    monkeypatch.setattr("app.rag.web.obtener_secciones", no_red)
+    monkeypatch.setattr("app.rag.web._resultados_gobpe", no_red)
+    monkeypatch.setattr("app.rag.web._resultados_bing", no_red)
+
+    resultado = await resolver_enlace("dame el link de clave sol de sunat")
+    assert resultado.encontrado is True
+    assert resultado.url == "https://www.gob.pe/393-obtener-clave-sol"
+
+
+@pytest.mark.asyncio
+async def test_enlace_puro_sin_coincidencia_no_usa_rag_ni_llm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.rag.providers.fake import FakeEmbeddingProvider, FakeLLMProvider
+    from app.rag.service import ProveedoresRAG, responder
+
+    monkeypatch.setattr(settings, "web_retrieval_enabled", True)
+
+    async def sin_secciones():
+        return ()
+
+    async def sin_resultados(*_args, **_kwargs):
+        return []
+
+    async def no_corpus(*_args, **_kwargs):
+        raise AssertionError("Una solicitud pura de enlace no debe consultar el corpus")
+
+    monkeypatch.setattr("app.rag.web.obtener_secciones", sin_secciones)
+    monkeypatch.setattr("app.rag.web._resultados_gobpe", sin_resultados)
+    monkeypatch.setattr("app.rag.web._resultados_bing", sin_resultados)
+    monkeypatch.setattr("app.rag.service.recuperar", no_corpus)
+
+    llm = FakeLLMProvider()
+    embeddings = FakeEmbeddingProvider()
+    resultado = await responder(
+        "dame el link de la sección zzz inventada",
+        date(2026, 12, 14),
+        ProveedoresRAG(llm, embeddings),
+        engine=object(),  # type: ignore[arg-type]
+    )
+    assert llm.call_count == 0
+    assert embeddings.llamadas == []
+    assert resultado["modo"] == "enlace"
+    assert resultado["abstencion"] is True
+    assert resultado["motivo_abstencion"] == "ENLACE_NO_ENCONTRADO"
+    assert "No encontré ese enlace" in resultado["respuesta"]
+    assert "Secciones más parecidas" in resultado["respuesta"]
 
 
 @pytest.mark.asyncio

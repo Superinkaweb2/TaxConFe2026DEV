@@ -144,6 +144,76 @@ def test_articulo_inventado_persistente_termina_en_extractivo() -> None:
     asyncio.run(run())
 
 
+def test_el_log_registra_el_motivo_exacto_del_extractivo(caplog) -> None:
+    """Al caer a extractivo se registra el motivo (JSON o cita), sin la pregunta."""
+    import logging
+
+    async def run() -> None:
+        await asegurar_corpus_prueba()
+        engine = engine_rag()
+        try:
+            fragmento = await _fragmento_ficha(engine)
+            invalida = _salida(fragmento)
+            invalida["citas"] = [
+                {
+                    "fragmento_id": fragmento.fragmento_id,
+                    "cita_textual": "Esta frase no aparece literalmente en el fragmento.",
+                }
+            ]
+            llm = FakeLLMProvider([invalida, invalida])
+            with caplog.at_level(logging.WARNING, logger="app.rag.service"):
+                resultado = await responder(
+                    PREGUNTA_FICHA,
+                    FECHA,
+                    ProveedoresRAG(llm, FakeEmbeddingProvider()),
+                    engine,
+                )
+            assert resultado["modo"] == "extractivo"
+            mensajes = "\n".join(record.getMessage() for record in caplog.records)
+            # Motivo exacto: cita inválida (y cuál), sin el texto de la pregunta.
+            assert "cita invalida" in mensajes
+            assert "no es subcadena" in mensajes
+            assert "validacion_fallida" in mensajes
+            assert PREGUNTA_FICHA not in mensajes
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_el_log_distingue_json_invalido_de_cita_invalida(caplog) -> None:
+    import logging
+
+    from app.rag.providers.base import ProveedorRespuestaInvalidaError
+
+    async def run() -> None:
+        await asegurar_corpus_prueba()
+        engine = engine_rag()
+        try:
+            llm = FakeLLMProvider(
+                [
+                    ProveedorRespuestaInvalidaError("El proveedor no devolvió JSON válido."),
+                    ProveedorRespuestaInvalidaError("El proveedor no devolvió JSON válido."),
+                ]
+            )
+            with caplog.at_level(logging.WARNING, logger="app.rag.service"):
+                resultado = await responder(
+                    PREGUNTA_FICHA,
+                    FECHA,
+                    ProveedoresRAG(llm, FakeEmbeddingProvider()),
+                    engine,
+                )
+            assert resultado["modo"] == "extractivo"
+            mensajes = "\n".join(record.getMessage() for record in caplog.records)
+            assert "json_invalido" in mensajes
+            assert "cita invalida" not in mensajes
+            assert PREGUNTA_FICHA not in mensajes
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
 def test_cita_que_no_es_subcadena_se_rechaza() -> None:
     async def run() -> None:
         await asegurar_corpus_prueba()

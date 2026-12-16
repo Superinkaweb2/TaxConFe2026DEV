@@ -52,7 +52,7 @@ type Empresa = {
 type Mensaje =
   | { id: string; rol: "usuario"; texto: string }
   | { id: string; rol: "asistente"; respuesta: RespuestaAsistente }
-  | { id: string; rol: "error"; texto: string };
+  | { id: string; rol: "error"; texto: string; reintentar?: string };
 
 const PREGUNTAS_SUGERIDAS = [
   "¿Qué acredita la ficha verde de prueba?",
@@ -104,10 +104,24 @@ class ApiError extends Error {
   }
 }
 
+function esErrorRed(err: unknown): boolean {
+  // Error de red del navegador: no hay respuesta HTTP. Si no fue una
+  // cancelación, casi siempre es el arranque en frío del backend.
+  if (err instanceof DOMException && err.name === "AbortError") return false;
+  if (err instanceof TypeError) return true;
+  return (
+    err instanceof Error &&
+    /failed to fetch|networkerror|network request failed|load failed/i.test(
+      err.message,
+    )
+  );
+}
+
 function esErrorCalentando(err: unknown): boolean {
-  // Solo un arranque en frío del modelo (timeout o pasarela sin disponibilidad)
-  // justifica reintentar y mostrar el aviso de calentamiento.
-  return err instanceof ApiError && [408, 503, 504].includes(err.status);
+  // Arranque en frío del modelo: timeout o pasarela sin disponibilidad (408,
+  // 503, 504) y también error de red sin cancelar.
+  if (err instanceof ApiError) return [408, 503, 504].includes(err.status);
+  return esErrorRed(err);
 }
 
 function mensajeErrorConsulta(err: unknown): string {
@@ -127,6 +141,9 @@ function mensajeErrorConsulta(err: unknown): string {
         : "La consulta no es válida. Revisa la pregunta e inténtalo de nuevo.";
     }
     return `No se pudo completar la consulta (error ${err.status}). Inténtalo de nuevo más tarde.`;
+  }
+  if (esErrorRed(err)) {
+    return "No se pudo conectar con el asistente: la red falló durante el arranque del modelo. Vuelve a intentarlo.";
   }
   return "No se pudo conectar con el asistente. Revisa tu conexión e inténtalo de nuevo.";
 }
@@ -1152,7 +1169,7 @@ function AsistentePanel() {
     try {
       for (let intento = 0; intento <= REINTENTOS_MAX; intento += 1) {
         if (intento > 0) {
-          setEstadoEspera("El modelo sigue calentando, reintentando...");
+          setEstadoEspera("El modelo está arrancando, reintentando...");
           await esperar(ESPERA_REINTENTO_MS, controller.signal);
           if (controller.signal.aborted) return;
         }
@@ -1246,7 +1263,12 @@ function AsistentePanel() {
       const idError = nuevoId();
       setMensajes((prev) => [
         ...prev,
-        { id: idError, rol: "error", texto: textoError },
+        {
+          id: idError,
+          rol: "error",
+          texto: textoError,
+          reintentar: limpio,
+        },
       ]);
     } finally {
       setEstadoEspera(null);
@@ -1559,6 +1581,17 @@ function AsistentePanel() {
                       No se pudo completar la consulta
                     </p>
                     <p className="mt-1">{mensaje.texto}</p>
+                    {mensaje.reintentar ? (
+                      <button
+                        type="button"
+                        data-testid="reintentar-consulta"
+                        onClick={() => void consultar(mensaje.reintentar ?? "")}
+                        disabled={enviando}
+                        className="mt-3 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        Reintentar
+                      </button>
+                    ) : null}
                   </div>
                 );
               })}

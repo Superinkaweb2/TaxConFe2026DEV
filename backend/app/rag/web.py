@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import difflib
 import html as html_lib
 import ipaddress
 import re
@@ -33,7 +34,7 @@ from app.rag.discover import (
     obtener_secciones,
     puntuar_seccion,
     secciones_semilla,
-    tokens_relevantes,
+    tokens_significativos,
 )
 from app.rag.ingest import chunks_fallback
 from app.rag.limpieza import limpiar_fragmento_web
@@ -310,18 +311,40 @@ class ResultadoEnlace:
     respuesta: str
 
 
+def _menciona_enlace(texto: str) -> bool:
+    """¿La consulta pide un enlace? Tolera errores de escritura y palabras pegadas.
+
+    No se usa ninguna lista de palabras por idioma: se compara cada palabra
+    de la consulta con las palabras de enlace por similitud de caracteres.
+    """
+    for token in tokens_significativos(texto):
+        if token in _PALABRAS_ENLACE:
+            return True
+        if len(token) < 4:
+            continue
+        for palabra in _PALABRAS_ENLACE:
+            if len(palabra) < 4:
+                continue
+            if difflib.SequenceMatcher(None, token, palabra).ratio() >= 0.78:
+                return True
+            # Palabra pegada: «linkdesunat» empieza por «link».
+            if token.startswith(palabra) or token.endswith(palabra):
+                return True
+    return False
+
+
 def es_solicitud_enlace(pregunta: str) -> str | None:
     """Devuelve el texto normalizado si la intención completa es pedir un enlace.
 
-    Cubre dos casos: pedir explícitamente link/enlace/URL/sección, o nombrar
-    una sección conocida del menú oficial sin pedir explicación ni plazos.
+    Cubre dos casos: pedir explícitamente link/enlace/URL/sección (con o sin
+    errores de escritura), o nombrar una sección conocida del menú oficial sin
+    pedir explicación ni plazos. Las palabras sobrantes no estorban.
     """
     texto = normalizar(pregunta)
     if not texto:
         return None
-    palabras = set(re.findall(r"[a-z0-9]+", texto))
     pide_explicacion = any(motivo in texto for motivo in _MOTIVOS_NO_ENLACE)
-    menciona_enlace = bool(palabras & _PALABRAS_ENLACE) or any(
+    menciona_enlace = _menciona_enlace(texto) or any(
         frase in texto for frase in _FRASES_ENLACE
     )
     if menciona_enlace:
@@ -331,10 +354,18 @@ def es_solicitud_enlace(pregunta: str) -> str | None:
         return None
     if len(texto.split()) > 16:
         return None
-    if len(tokens_relevantes(texto)) < 2:
+    if len({token for token in tokens_significativos(texto)}) < 2:
         return None
+    # Sin pedir «link/enlace» explícitamente, la consulta debe nombrar una
+    # sección con varias palabras («libro de reclamaciones»). Así una
+    # pregunta de contenido que solo menciona un tema («RUC termina en 4»)
+    # sigue el flujo normal y no se responde solo con un enlace.
     if buscar_secciones(
-        texto, secciones_semilla(), maximo=1, umbral=UMBRAL_ENLACE_DIRECTO
+        texto,
+        secciones_semilla(),
+        maximo=1,
+        umbral=UMBRAL_ENLACE_DIRECTO,
+        minimo_palabras_descripcion=2,
     ):
         return texto
     return None
@@ -380,13 +411,20 @@ def _resultado_enlace_encontrado(url: str, titulo: str) -> ResultadoEnlace:
     )
 
 
-def _resultado_enlace_no_encontrado(pregunta: str) -> ResultadoEnlace:
+def _resultado_enlace_no_encontrado(
+    pregunta: str,
+    sugerencias: list[tuple[float, Seccion]] | None = None,
+) -> ResultadoEnlace:
     respuesta = (
-        "No encontré en los sitios oficiales permitidos (sunat.gob.pe, gob.pe, "
-        f"mef.gob.pe) un enlace que corresponda a «{pregunta.strip()}». "
+        "No encontré ese enlace en los sitios oficiales permitidos (sunat.gob.pe, "
+        f"gob.pe, mef.gob.pe) para «{pregunta.strip()}». "
         "No inventaré una URL; revisa el menú oficial o indica el nombre exacto "
         "de la sección."
     )
+    if sugerencias:
+        respuesta += "\nSecciones más parecidas:"
+        for _puntuacion, seccion in sugerencias:
+            respuesta += f"\n- {seccion.titulo}: {seccion.url}"
     return ResultadoEnlace(
         encontrado=False,
         url=None,
@@ -456,7 +494,15 @@ async def resolver_enlace(pregunta: str) -> ResultadoEnlace:
         if resultado is not None:
             return resultado
 
-    return _resultado_enlace_no_encontrado(pregunta)
+    # Sin coincidencia suficiente: se responde de forma directa con las
+    # secciones más parecidas, sin pasar por el RAG ni por el LLM.
+    sugerencias = buscar_secciones(
+        objetivo,
+        tuple(secciones_semilla()) + tuple(secciones),
+        maximo=3,
+        umbral=0.0,
+    )
+    return _resultado_enlace_no_encontrado(pregunta, sugerencias)
 
 
 def _recuperacion_enlace(resultado: ResultadoEnlace) -> Recuperacion:

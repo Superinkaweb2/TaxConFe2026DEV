@@ -72,6 +72,40 @@ Crear/actualizar en Modal (Dashboard → Secrets → `chullpi-env`) con **estos 
 
 > No incluyas `REDIS_URL` en la demo (no hay worker). No pongas secretos en el repo.
 
+### A.2 Escalado de Modal (GPU apagada cuando no hay consultas)
+
+Estos valores **no** son secretos: son parámetros de despliegue que Modal aplica
+al desplegar. Se pueden fijar con variables de entorno **en la sesión que
+ejecuta `modal deploy`** (los secretos de Modal son de solo escritura para el
+cliente, así que no se pueden leer en tiempo de despliegue). Si no se exportan,
+`modal_app.py` usa los valores por defecto, que son los actuales:
+
+| Variable de despliegue | Por defecto | Qué hace |
+|---|---|---|
+| `MODAL_API_SCALEDOWN_WINDOW` | `60` | Segundos que la API (CPU) sigue viva tras la última petición. |
+| `MODAL_LLM_SCALEDOWN_WINDOW` | `300` | Segundos que la GPU T4 sigue viva tras la última consulta (5 min). |
+| `MODAL_LLM_MIN_CONTAINERS` | `0` | Contenedores GPU **always-on**. `0` = la GPU **se apaga** cuando no hay consultas (scale-to-zero). |
+| `MODAL_API_MAX_CONTAINERS` | `1` | Máx. contenedores API simultáneos. |
+| `MODAL_LLM_MAX_CONTAINERS` | `1` | Máx. contenedores GPU simultáneos (con `1`, las consultas concurrentes se serializan en Ollama). |
+
+> **No pongas `MODAL_LLM_MIN_CONTAINERS=1` si no quieres pagar la GPU 24/7.**
+> Con `0` (por defecto) la GPU solo se enciende al llegar una consulta y se
+> apaga pasado `scaledown_window`. `OLLAMA_NUM_PARALLEL` (secret, por defecto
+> `1`) define cuántas consultas simultáneas atiende Ollama por contenedor.
+
+Ejemplo (PowerShell, desde la raíz del repo):
+```powershell
+$env:PYTHONIOENCODING="utf-8"
+$env:MODAL_LLM_SCALEDOWN_WINDOW="300"   # igual que el valor actual
+$env:MODAL_LLM_MIN_CONTAINERS="0"       # GPU apagada sin consultas
+backend/.venv/Scripts/modal.exe deploy modal_app.py > deploy_out.txt 2>&1
+```
+
+Precios de referencia (solo información, no se aplican aquí):
+T4 `0.000150 USD/s` = **0.54 USD/h**; CPU `0.0000131 USD/núcleo/s` =
+**0.047 USD/h por núcleo**; memoria `0.00000222 USD/GiB/s` = 0.008 USD/GiB·h.
+Fuente: <https://modal.com/pricing>.
+
 ### B. Vercel (Frontend, Project → Settings → Environment Variables)
 | Variable | Valor |
 |---|---|

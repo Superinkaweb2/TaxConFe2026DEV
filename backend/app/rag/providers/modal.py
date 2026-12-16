@@ -15,9 +15,15 @@ from app.rag.providers.base import (
     ProveedorNoDisponibleError,
     ProveedorRespuestaInvalidaError,
     ProveedorTimeoutError,
+    SEMILLA_GENERACION,
     quitar_bloques_think,
     validar_embeddings,
 )
+
+# Estado de calentamiento del proceso de la API: evita relanzar el
+# calentamiento cuando el contenedor GPU ya está caliente.
+_ESTADO_CALENTAMIENTO: dict[str, float] = {"momento": 0.0, "activo": 0.0}
+_VIGENCIA_CALENTAMIENTO_SEGUNDOS = 300.0
 
 
 def _extraer_json(texto: str) -> dict[str, Any]:
@@ -103,10 +109,21 @@ class ModalLLMProvider:
         return self._llm
 
     async def _calentar(self) -> None:
-        """Lanza el calentamiento en Modal sin esperar la respuesta."""
+        """Lanza el calentamiento en Modal sin esperar la respuesta.
+
+        Es idempotente: si ya se lanzó hace poco (el contenedor GPU está
+        caliente), no vuelve a lanzar nada.
+        """
+        import time
+
+        ahora = time.monotonic()
+        if ahora - _ESTADO_CALENTAMIENTO["momento"] < _VIGENCIA_CALENTAMIENTO_SEGUNDOS:
+            return
         try:
             cliente = self._cliente()
             await asyncio.to_thread(cliente.warmup.spawn)
+            _ESTADO_CALENTAMIENTO["momento"] = time.monotonic()
+            _ESTADO_CALENTAMIENTO["activo"] = ahora
         except Exception:
             # El calentamiento es best-effort: la consulta normal lo reintenta.
             return
@@ -126,6 +143,7 @@ class ModalLLMProvider:
                     think=self.think,
                     num_ctx=self.num_ctx,
                     timeout_seconds=self.timeout_seconds,
+                    seed=SEMILLA_GENERACION,
                 )
                 break
             except (

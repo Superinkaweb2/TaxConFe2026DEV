@@ -1,6 +1,7 @@
 """Servicio RAG: recupera corpus y web, genera, valida o responde extractivo."""
 
 import asyncio
+import logging
 import math
 import re
 from dataclasses import dataclass, replace
@@ -35,6 +36,8 @@ from app.rag.web import (
     recuperar_web,
     resolver_directo_web,
 )
+
+logger = logging.getLogger(__name__)
 
 TEXTO_EXTRACTIVO = (
     "No pude redactar una respuesta verificada; estos son los fragmentos más "
@@ -486,6 +489,7 @@ async def _generar_y_validar(
 ) -> dict:
     """Genera y valida con los fragmentos dados; devuelve abstención o extractivo."""
     motivo_error = None
+    motivos_fallo: list[str] = []
     for _intento_validacion in range(2):
         system, user = construir_prompt(
             pregunta,
@@ -502,11 +506,21 @@ async def _generar_y_validar(
         except ProveedorNoDisponibleError:
             return _extractivo(fragmentos, "MODELO_NO_DISPONIBLE", conflicto)
         except ProveedorRespuestaInvalidaError as exc:
+            # JSON inválido del modelo: se registra el motivo exacto. Nunca se
+            # incluye el texto de la pregunta en el log.
+            motivo = f"json_invalido: {exc}"
+            logger.warning("RAG: modelo invalido; motivo=%s", motivo)
+            motivos_fallo.append(motivo)
             motivo_error = str(exc)
             continue
 
         errores = validar_respuesta(salida, fragmentos, conflicto)
         if errores:
+            # Cita inválida: se registra cuál es (índice, fragmento y motivo),
+            # sin el texto de la pregunta.
+            for error in errores:
+                logger.warning("RAG: cita invalida; motivo=%s", error)
+                motivos_fallo.append(f"cita_invalida: {error}")
             motivo_error = " ".join(errores)
             continue
 
@@ -533,6 +547,11 @@ async def _generar_y_validar(
         }
 
     # Nunca se devuelve el último texto inválido ni sus supuestas citas.
+    logger.warning(
+        "RAG: se responde en modo extractivo; motivo=validacion_fallida; "
+        "detalle=%s",
+        " | ".join(motivos_fallo),
+    )
     return _extractivo(fragmentos, "VALIDACION_FALLIDA", conflicto)
 
 
@@ -644,12 +663,13 @@ async def _responder_normalizado(
     # Enlaces y cronogramas se resuelven antes de crear proveedores o motores:
     # una respuesta directa no debe encolar embeddings ni despertar la GPU.
     directa = await _resolver_directo_si_habilitado(pregunta, fecha)
-    if (
-        directa is not None
-        and directa.respuesta_directa
-        and not directa.respuesta_directa.get("abstencion")
-    ):
-        return _respuesta_directa_web(directa.respuesta_directa)
+    if directa is not None and directa.respuesta_directa:
+        modo_directo = str(directa.respuesta_directa.get("modo", "enlace"))
+        # Una solicitud pura de enlace se responde siempre de forma directa:
+        # si no hay enlace suficiente, se informa con las secciones más
+        # parecidas sin pasar por el RAG ni por el LLM.
+        if modo_directo == "enlace" or not directa.respuesta_directa.get("abstencion"):
+            return _respuesta_directa_web(directa.respuesta_directa)
 
     proveedores = proveedores or ProveedoresRAG(
         crear_llm_provider(), crear_embedding_provider()

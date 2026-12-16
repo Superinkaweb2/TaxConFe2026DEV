@@ -53,18 +53,21 @@ CONCURRENCIA_DESCUBRIMIENTO = 6
 # Tiempo máximo del rastreo: si se agota, se conserva lo descubierto hasta ese
 # momento en lugar de perderlo todo.
 TIEMPO_MAXIMO_DESCUBRIMIENTO = 12.0
-# Palabras de ruta sin valor temático: no deben rigir la similitud.
-TOKENS_RUTA_GENERICOS = {
+# Tokens técnicos de URL (no son palabras del idioma): se ignoran al leer la
+# ruta de una sección porque no describen su tema.
+TOKENS_TECNICOS_URL = {
     "www", "http", "https", "index", "html", "htm", "php", "aspx", "asp",
-    "es", "en", "pagina", "institucional", "default", "home", "principal",
-    "pdf", "file", "upload", "document", "docs", "pe", "gob", "sunat", "sbs",
-    "mef", "congreso", "elperuano", "comunidadandina",
+    "pdf", "file", "upload", "document", "docs", "default", "home",
 }
-# Nombres de dominio: no describen el tema de una sección.
-TOKENS_DOMINIO = {
-    "sunat", "gob", "pe", "mef", "sbs", "congreso", "elperuano",
-    "comunidadandina",
-}
+# Umbral de similitud difusa (caracteres) para tolerar errores de escritura.
+# No depende del idioma: es una proporción de coincidencia entre caracteres.
+UMBRAL_SIMILITUD = 0.78
+# Ponderación de la cobertura: 100% de la descripción de la sección vale 4.0.
+# Con esto, el umbral de enlace directo (3.2) exige ~80% de cobertura.
+PESO_COBERTURA = 4.0
+# Un segmento de ruta de una sola palabra («general», «empresas») es una
+# carpeta, no un tema: por sí solo no identifica una sección y pesa menos.
+PESO_RUTA_SIMPLE = 0.6
 TITULOS_GENERICOS = {
     "inicio", "leer mas", "ver mas", "ver todos", "ver todas", "conocer mas",
     "ir", "click aqui", "aqui", "menu", "cerrar", "compartir",
@@ -72,7 +75,22 @@ TITULOS_GENERICOS = {
 
 # Atajos sembrados leyendo el menú real de SUNAT/gob.pe. No sustituyen al
 # descubrimiento: son solo la primera comprobación barata y estable.
+# El portal de SUNAT va primero: es la respuesta por defecto cuando la
+# consulta pide «el enlace de SUNAT» sin precisar una sección.
+URL_PORTAL_SUNAT = "https://www.sunat.gob.pe"
 SECCIONES_CONOCIDAS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "Portal SUNAT",
+        URL_PORTAL_SUNAT,
+        (
+            "sunat",
+            "portal sunat",
+            "sunat portal",
+            "portal de sunat",
+            "sunat.gob.pe",
+            "www.sunat.gob.pe",
+        ),
+    ),
     (
         "Información institucional",
         "https://www.sunat.gob.pe/institucional/quienessomos/index.html",
@@ -141,16 +159,6 @@ SECCIONES_CONOCIDAS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
 )
 
-_PALABRAS_IGNORADAS = {
-    "a", "al", "algo", "asi", "cada", "como", "con", "cuando", "de", "del",
-    "dia", "el", "en", "es", "esa", "ese", "esta", "este", "la", "las", "le",
-    "lo", "los", "me", "mi", "mis", "no", "o", "para", "por", "que", "se",
-    "si", "su", "sus", "un", "una", "uno", "unos", "y", "dame", "muestrame",
-    "muestrame", "donde", "cual", "cuales", "quiero", "necesito", "busco",
-    "enlace", "enlaces", "link", "links", "url", "urls", "hipervinculo",
-    "hipervinculos", "seccion", "secciones", "sitio", "web", "pagina",
-    "paginas", "sobre", "sunat", "gob", "pe", "mef", "www", "http", "https",
-}
 _ALIAS = {
     "contacto": {"contactenos", "atencion", "canales"},
     "contactenos": {"contacto", "atencion", "canales"},
@@ -171,10 +179,19 @@ _ALIAS = {
 
 @dataclass(frozen=True)
 class Seccion:
+    """Sección oficial con su descripción textual.
+
+    ``alias`` y ``palabras_clave`` son alternativas al nombre visible: cada
+    una se compara con la consulta como una descripción propia (no se suman
+    entre sí), de modo que tener muchos alias no penaliza a la sección.
+    """
+
     titulo: str
     url: str
     nivel: int = 0
     origen: str = "descubierta"
+    alias: tuple[str, ...] = ()
+    palabras_clave: tuple[str, ...] = ()
 
 
 class _ExtractorEnlaces(HTMLParser):
@@ -298,21 +315,28 @@ def _prioridad_url(url: str) -> int:
     return prioridad
 
 
-def _tokens_relevantes(texto: str) -> set[str]:
-    tokens = {
+def _tokens_texto(texto: str) -> list[str]:
+    """Tokens alfanuméricos normalizados del texto.
+
+    No se descarta ninguna palabra por idioma: solo se omiten los caracteres
+    sueltos (una letra no es una palabra). Las palabras sobrantes de la
+    consulta no penalizan, así que no hace falta ninguna lista de muletillas.
+    """
+    return [
         token
         for token in re.findall(r"[a-z0-9]+", normalizar(texto))
-        if len(token) > 2 and token not in _PALABRAS_IGNORADAS
-    }
-    ampliados = set(tokens)
-    for token in tokens:
-        ampliados.update(_ALIAS.get(token, set()))
-    return ampliados
+        if len(token) >= 2
+    ]
+
+
+def tokens_significativos(texto: str) -> list[str]:
+    """Tokens del texto tal como aparecen (sin filtrar por idioma)."""
+    return _tokens_texto(texto)
 
 
 def tokens_relevantes(texto: str) -> set[str]:
-    """Tokens normalizados (sin vacías) más alias de dominio."""
-    return _tokens_relevantes(texto)
+    """Tokens canónicos del texto; no depende de listas de palabras vacías."""
+    return {_canonical(token) for token in _tokens_texto(texto)}
 
 
 def _canonical(token: str) -> str:
@@ -332,87 +356,202 @@ def _canonical(token: str) -> str:
     return actual
 
 
-def _tokens_comparables(texto: str) -> set[str]:
-    """Tokens canónicos para comparar consulta y sección."""
-    return {_canonical(token) for token in _tokens_relevantes(texto)}
+def _variantes(token: str) -> set[str]:
+    """Token canónico y sus sinónimos de dominio, también canonicalizados."""
+    base = {token}
+    base.update(_ALIAS.get(token, set()))
+    base.update(_ALIAS.get(_canonical(token), set()))
+    return {_canonical(variante) for variante in base}
 
 
-def _tokens_ruta(url: str) -> set[str]:
-    """Tokens con significado de la ruta de la sección.
+def _similitud(uno: str, otro: str) -> float:
+    """Similitud por caracteres (distancia de edición aproximada).
 
-    La ruta aporta el tema (``/directorio-de-empresas-supervisadas/``), pero
-    trae palabras genéricas y el nombre del dominio, que no deben confundir la
-    similitud; por eso se descartan.
+    Solo se comparan palabras de longitudes comparables: así un error de
+    escritura («sunnat»/«sunat») coincide, pero una palabra corta no casa con
+    una ruta larga que la contiene («tasas»/«indicestasas»).
     """
-    tokens: set[str] = set()
-    for parte in urlsplit(url).path.split("/"):
-        for token in re.findall(r"[a-z0-9]+", normalizar(parte)):
-            if len(token) <= 2 or token.isdigit():
-                continue
-            if token in TOKENS_RUTA_GENERICOS:
-                continue
-            tokens.add(_canonical(token))
-    return tokens
-
-
-def _mejor_fraccion(consulta_tokens: set[str], seccion_tokens: set[str]) -> float:
-    """Fracción mejor cubierta de la consulta por la sección.
-
-    Una consulta larga («tasas de interés SBS depósitos y créditos») no la
-    cubre ninguna página completa; lo pertinente es su **núcleo** (las dos
-    palabras que identifican el tema). Se mide el mejor par de la consulta que
-    aparece en la sección, de forma determinista y sin LLM.
-    """
-    if not consulta_tokens:
+    diferencia = abs(len(uno) - len(otro))
+    if diferencia > max(1, min(len(uno), len(otro)) // 3):
         return 0.0
-    if len(consulta_tokens) == 1:
-        return 1.0 if consulta_tokens & seccion_tokens else 0.0
-    mejor = 0.0
-    for a in consulta_tokens:
-        for b in consulta_tokens:
-            if a >= b:
-                continue
-            comunes = len({a, b} & seccion_tokens)
-            if comunes:
-                mejor = max(mejor, comunes / 2)
-    return mejor
+    return difflib.SequenceMatcher(None, uno, otro).ratio()
+
+
+def _coincidencia_token(
+    token_desc: str,
+    consulta_tokens: list[str],
+    consulta_canon: set[str],
+) -> tuple[float, set[str]]:
+    """Mejor coincidencia de una palabra de la descripción dentro de la consulta.
+
+    Devuelve ``(cobertura 0..1, palabras de la consulta que la cubrieron)``.
+    Tolera errores de escritura (similitud difusa) y palabras pegadas
+    («clavesol», «linkdesunat»). Las palabras de más de la consulta nunca
+    penalizan.
+    """
+    variantes = _variantes(token_desc)
+    if variantes & consulta_canon:
+        return 1.0, set(variantes) & consulta_canon
+
+    # Palabra pegada: la descripción aparece dentro de una palabra de la
+    # consulta («sunat» dentro de «linkdesunat»).
+    for palabra in consulta_tokens:
+        if len(token_desc) >= 4 and token_desc in palabra:
+            return 1.0, {palabra}
+
+    # Error de escritura: similitud por caracteres. Solo para palabras de
+    # cuatro letras o más, para no confundir términos cortos.
+    canonico = _canonical(token_desc)
+    if len(canonico) >= 4:
+        mejor = 0.0
+        mejor_palabra = ""
+        for palabra in consulta_canon:
+            ratio = _similitud(canonico, palabra)
+            if ratio > mejor:
+                mejor = ratio
+                mejor_palabra = palabra
+        if mejor_palabra and mejor >= UMBRAL_SIMILITUD:
+            return mejor, {mejor_palabra}
+    return 0.0, set()
+
+
+def _cobertura_label(
+    tokens_label: list[str],
+    consulta_tokens: list[str],
+    consulta_canon: set[str],
+) -> tuple[float, set[str]]:
+    """Fracción de la descripción de la sección cubierta por la consulta."""
+    if not tokens_label:
+        return 0.0, set()
+
+    # La descripción puede venir pegada en la consulta («clave sol» → «clavesol»).
+    unido = "".join(tokens_label)
+    if len(unido) >= 4:
+        for palabra in consulta_tokens:
+            if palabra == unido or (len(palabra) > len(unido) and unido in palabra):
+                return 1.0, {palabra}
+            if len(palabra) >= 4:
+                ratio = _similitud(unido, palabra)
+                if ratio >= UMBRAL_SIMILITUD:
+                    return ratio, {palabra}
+
+    total = 0.0
+    usadas: set[str] = set()
+    for token in tokens_label:
+        cobertura, palabras = _coincidencia_token(
+            token, consulta_tokens, consulta_canon
+        )
+        total += cobertura
+        usadas.update(palabras)
+    return total / len(tokens_label), usadas
+
+
+def _segmentos_ruta(url: str) -> list[str]:
+    """Segmentos con contenido temático de la ruta de la sección.
+
+    Solo se descartan tokens técnicos de URL (extensiones y carpetas de
+    servicio); el nombre del dominio no se usa: no describe el tema.
+    """
+    segmentos: list[str] = []
+    for parte in urlsplit(url).path.split("/"):
+        if not parte:
+            continue
+        palabras = [
+            token
+            for token in _tokens_texto(parte.replace("-", " ").replace("_", " "))
+            if token not in TOKENS_TECNICOS_URL and not token.isdigit()
+        ]
+        if palabras:
+            segmentos.append(" ".join(palabras))
+    return segmentos
+
+
+def _etiquetas_descripcion(seccion: Seccion) -> list[tuple[list[str], bool]]:
+    """Descripción de la sección: nombre, alias, palabras clave y ruta.
+
+    Cada etiqueta es una alternativa (no se suman entre sí): así una sección
+    con muchos alias no queda penalizada por los alias no mencionados. El
+    booleano indica si la etiqueta viene de la ruta de la URL.
+    """
+    etiquetas: list[tuple[list[str], bool]] = []
+
+    def agregar(texto: str, es_ruta: bool = False) -> None:
+        tokens = _tokens_texto(texto)
+        if tokens:
+            etiquetas.append((tokens, es_ruta))
+
+    agregar(seccion.titulo)
+    for alias in seccion.alias:
+        agregar(alias)
+    for clave in seccion.palabras_clave:
+        agregar(clave)
+    for segmento in _segmentos_ruta(seccion.url):
+        agregar(segmento, es_ruta=True)
+    return etiquetas
+
+
+def _es_portal(seccion: Seccion) -> bool:
+    return seccion.url.rstrip("/") == URL_PORTAL_SUNAT
+
+
+def _tokens_portal() -> set[str]:
+    """Tokens que identifican al portal de SUNAT (sirven de desempate)."""
+    for titulo, url, alias in SECCIONES_CONOCIDAS:
+        if url == URL_PORTAL_SUNAT:
+            return {_canonical(token) for token in _tokens_texto(
+                f"{titulo} {' '.join(alias)}"
+            )}
+    return set()
+
+
+def _puntuar_detalle(consulta: str, seccion: Seccion) -> tuple[float, set[str], int]:
+    """Puntuación por cobertura de la descripción de la sección.
+
+    Devuelve ``(puntuación, palabras de la consulta que identificaron la
+    sección, cantidad de palabras de la etiqueta que ganó)``. Se mide cuánto
+    de la **descripción** de la sección (nombre, alias, palabras clave y ruta
+    temática) queda cubierto por la consulta, no al revés: las palabras
+    sobrantes de la consulta no penalizan. Un segmento de ruta de una sola
+    palabra («general») pesa menos porque es una carpeta, no un tema.
+    """
+    consulta_tokens = _tokens_texto(consulta)
+    if not consulta_tokens:
+        return 0.0, set(), 0
+    consulta_canon = {_canonical(token) for token in consulta_tokens}
+
+    mejor_cobertura = 0.0
+    mejor_usadas: set[str] = set()
+    mejor_palabras = 0
+    for tokens_label, es_ruta in _etiquetas_descripcion(seccion):
+        cobertura, usadas = _cobertura_label(
+            tokens_label, consulta_tokens, consulta_canon
+        )
+        if es_ruta and len(tokens_label) == 1:
+            cobertura *= PESO_RUTA_SIMPLE
+        if cobertura > mejor_cobertura:
+            mejor_cobertura = cobertura
+            mejor_usadas = usadas
+            mejor_palabras = len(tokens_label)
+    if mejor_cobertura <= 0:
+        return 0.0, set(), 0
+
+    if len(consulta_canon) == 1 and mejor_cobertura >= UMBRAL_SIMILITUD:
+        # Una sola palabra identifica la sección: no se descuenta por las
+        # demás palabras de su nombre ni de su ruta.
+        mejor_cobertura = 1.0
+    return PESO_COBERTURA * mejor_cobertura, mejor_usadas, mejor_palabras
 
 
 def puntuar_seccion(consulta: str, seccion: Seccion) -> float:
-    """Similitud determinista sobre el título y la ruta; nunca consulta al LLM.
+    """Similitud determinista por cobertura de la descripción; nunca usa LLM.
 
-    Se combinan los tokens del **título visible** con los de la **ruta** de la
-    sección, descartando de esta las palabras genéricas (``index``, ``institucional``…)
-    y el nombre del dominio: así ``tasas de interés SBS`` encuentra la sección
-    ``/estadisticas/tasa-de-interes/tasas-de-interes-promedio`` aunque el menú
-    solo diga «Promedio». El umbral de similitud no se modifica y se exige que
-    la consulta y la sección compartan al menos dos palabras (una si la
-    consulta es de una sola palabra) para no devolver secciones por un único
-    término genérico.
+    La cobertura se mide sobre la descripción de la sección (nombre visible,
+    alias, palabras clave y ruta temática). Una consulta con palabras de más
+    («dame el link de SUNAT, rápido») no pierde puntos, y los errores de
+    escritura («sunnat», «clavesol») se toleran con similitud por caracteres.
     """
-    consulta_tokens = {
-        token
-        for token in _tokens_comparables(consulta)
-        if token not in TOKENS_DOMINIO
-    }
-    seccion_tokens = _tokens_comparables(seccion.titulo) | _tokens_ruta(seccion.url)
-    if not consulta_tokens or not seccion_tokens:
-        return 0.0
-
-    comunes = consulta_tokens & seccion_tokens
-    minimo = 1 if len(consulta_tokens) == 1 else 2
-    if len(comunes) < minimo:
-        # Una sola palabra en común no identifica una sección: se descarta.
-        return 0.0
-
-    fraccion = _mejor_fraccion(consulta_tokens, seccion_tokens)
-    cobertura_consulta = len(comunes) / len(consulta_tokens)
-    cobertura_seccion = len(comunes) / len(seccion_tokens)
-    ratio = difflib.SequenceMatcher(
-        None, " ".join(sorted(consulta_tokens)), " ".join(sorted(seccion_tokens))
-    ).ratio()
-    bonus = 2.0 if consulta_tokens <= seccion_tokens else 0.0
-    return 2.5 * fraccion + 0.5 * cobertura_consulta + cobertura_seccion + ratio + bonus
+    puntuacion, _usadas, _palabras = _puntuar_detalle(consulta, seccion)
+    return puntuacion
 
 
 def buscar_secciones(
@@ -421,21 +560,53 @@ def buscar_secciones(
     *,
     maximo: int = 5,
     umbral: float = UMBRAL_SECCION,
+    minimo_palabras_descripcion: int = 1,
 ) -> list[tuple[float, Seccion]]:
-    """Ordena secciones por similitud; devuelve solo coincidencias claras."""
+    """Ordena secciones por cobertura de su descripción; solo coincidencias claras.
+
+    Desempate: a igual puntuación gana la sección más específica (la que
+    identificó con palabras propias) y, si todo es igual, el portal de SUNAT
+    queda por delante porque es la respuesta genérica.
+
+    ``minimo_palabras_descripcion`` exige que la etiqueta que identificó la
+    sección tenga al menos esa cantidad de palabras: sirve para separar
+    «pide el enlace de X» (descripción de varias palabras) de una consulta de
+    contenido que solo menciona un tema.
+    """
     candidatas = tuple(secciones) if secciones is not None else secciones_semilla()
-    puntuadas = [
-        (puntuar_seccion(consulta, seccion), seccion) for seccion in candidatas
-    ]
-    claras = [item for item in puntuadas if item[0] >= umbral]
-    claras.sort(key=lambda item: (-item[0], item[1].titulo.lower(), item[1].url))
-    return claras[:maximo]
+    tokens_portal = _tokens_portal()
+    puntuadas: list[tuple[float, int, int, Seccion]] = []
+    for seccion in candidatas:
+        puntuacion, usadas, palabras = _puntuar_detalle(consulta, seccion)
+        if puntuacion < umbral or palabras < minimo_palabras_descripcion:
+            continue
+        es_portal = _es_portal(seccion)
+        especificidad = 0 if es_portal else len(usadas - tokens_portal)
+        puntuadas.append(
+            (puntuacion, especificidad, 0 if es_portal else 1, seccion)
+        )
+    puntuadas.sort(
+        key=lambda item: (
+            -item[0],
+            -item[1],
+            item[2],
+            item[3].titulo.lower(),
+            item[3].url,
+        )
+    )
+    return [(puntuacion, seccion) for puntuacion, _esp, _portal, seccion in puntuadas[:maximo]]
 
 
 def secciones_semilla() -> tuple[Seccion, ...]:
     return tuple(
-        Seccion(titulo=titulo, url=url, nivel=0, origen="semilla")
-        for titulo, url, _alias in SECCIONES_CONOCIDAS
+        Seccion(
+            titulo=titulo,
+            url=url,
+            nivel=0,
+            origen="semilla",
+            alias=tuple(alias),
+        )
+        for titulo, url, alias in SECCIONES_CONOCIDAS
     )
 
 

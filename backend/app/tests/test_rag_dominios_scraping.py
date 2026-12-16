@@ -147,15 +147,30 @@ def test_reconoce_el_plural_del_tema() -> None:
     assert puntuar_seccion("tasa de interes", seccion) >= 2.5
 
 
-def test_una_sola_palabra_generica_no_hace_coincidir() -> None:
+def test_las_palabras_de_mas_no_penalizan_ni_por_idioma() -> None:
     seccion = Seccion(
         titulo="Índices y tasas",
         url="https://www.sunat.gob.pe/indicestasas/index.html",
+        alias=("tasas", "uit", "tim"),
     )
-    # Consulta de varias palabras que solo comparte «tasas»: no coincide.
-    assert puntuar_seccion("tasas de interés del sistema financiero", seccion) == 0.0
-    # Consulta de una sola palabra: sí coincide con su tema.
+    # La descripción de la sección («tasas») queda cubierta por la consulta:
+    # las palabras sobrantes no restan, aunque estén en otro idioma.
+    assert puntuar_seccion("tasas de interés del sistema financiero", seccion) >= 2.5
+    assert puntuar_seccion("tasas of the financial system please", seccion) >= 2.5
+    # Una consulta de una sola palabra: sí coincide con su tema.
     assert puntuar_seccion("tasas", seccion) >= 2.5
+    # Una consulta que no toca la descripción no coincide.
+    assert puntuar_seccion("poda imaginaria de ficha verde", seccion) == 0.0
+
+
+def test_tolera_errores_de_escritura_y_palabras_pegadas() -> None:
+    seccion = Seccion(
+        titulo="Obtener clave SOL",
+        url="https://www.gob.pe/393-obtener-clave-sol",
+        alias=("clave sol", "clave", "sol"),
+    )
+    assert puntuar_seccion("link de clavesol", seccion) >= 2.5
+    assert puntuar_seccion("link de clave sol", seccion) >= 2.5
 
 
 # --- Rastreo en paralelo y en segundo plano ---------------------------------

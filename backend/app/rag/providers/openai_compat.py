@@ -17,6 +17,7 @@ from app.rag.providers.base import (
     ProveedorNoDisponibleError,
     ProveedorRespuestaInvalidaError,
     ProveedorTimeoutError,
+    SEMILLA_GENERACION,
 )
 
 
@@ -86,6 +87,7 @@ class OpenAICompatibleLLMProvider:
                 {"role": "user", "content": user},
             ],
             "temperature": 0,
+            "seed": SEMILLA_GENERACION,
             "max_tokens": self.max_tokens,
         }
         if con_json_mode:
