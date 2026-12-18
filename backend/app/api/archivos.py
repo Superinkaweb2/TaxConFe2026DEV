@@ -8,6 +8,7 @@ especialista pueden subir, y siempre en su propia conversación.
 from __future__ import annotations
 
 import hashlib
+import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,7 @@ from app.core.rbac import ROL_ADMIN, ROL_CLIENTE, ROL_ESPECIALISTA, ROL_SUPERADM
 from app.rag.providers import crear_embedding_provider
 
 router = APIRouter(tags=["archivos"])
+logger = logging.getLogger(__name__)
 
 ESTADOS_TERMINALES = {"listo", "bloqueado", "error"}
 CHUNK = 1024 * 1024
@@ -192,6 +194,13 @@ async def _procesar(
     if resultado.resultado != "limpio":
         estado = "bloqueado" if resultado.resultado == "infectado" else "error"
         motivo = "antivirus" if estado == "bloqueado" else "fallo_escaneo"
+        detalle = (resultado.detalle or "").strip()[:300] or None
+        logger.warning(
+            "Escaneo de archivo no limpio upload_id=%s resultado=%s detalle=%s",
+            upload_id,
+            resultado.resultado,
+            detalle,
+        )
         await session.execute(
             text(
                 """
@@ -216,6 +225,7 @@ async def _procesar(
                 "sha256": str(fila["sha256"]).strip(),
                 "estado": estado,
                 "scan_resultado": resultado.resultado,
+                "detalle": detalle,
             },
         )
         return await _leer_fila(session, upload_id, user.id)

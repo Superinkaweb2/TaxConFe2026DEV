@@ -17,6 +17,7 @@ CLI Modal (PowerShell):
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -179,6 +180,25 @@ imagen_scan = (
 )
 
 
+PATRON_CLAVE_ARCHIVO = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    r"\.(pdf|docx|xlsx|txt|csv)$"
+)
+
+
+def clave_archivo_valida(clave: str) -> bool:
+    """Acepta solo el formato real `uuid4().extension`, sin rutas ni `..`."""
+    return (
+        isinstance(clave, str)
+        and PATRON_CLAVE_ARCHIVO.fullmatch(clave) is not None
+    )
+
+
+def _detalle_seguro(texto: str, limite: int = 240) -> str:
+    """Colapsa saltos de línea y acota el detalle; nunca incluye contenido."""
+    return " ".join(texto.split())[:limite]
+
+
 @app.function(
     image=imagen_scan,
     volumes={"/archivos": vol_archivos},
@@ -191,11 +211,11 @@ def escanear_archivo(clave: str) -> dict:
     import subprocess
     from pathlib import Path
 
-    destino = Path("/archivos")
-    ruta = (destino / Path(clave).name).resolve()
-    if ruta.parent != destino:
+    if not clave_archivo_valida(clave):
         return {"resultado": "error", "firmas": "clamav", "detalle": "clave_invalida"}
+    ruta = Path("/archivos") / clave
     try:
+        vol_archivos.reload()
         version = subprocess.run(
             ["clamscan", "--version"], capture_output=True, text=True, timeout=60
         ).stdout.strip()
@@ -207,13 +227,22 @@ def escanear_archivo(clave: str) -> dict:
         )
         if resultado.returncode == 0:
             estado = "limpio"
+            detalle = None
         elif resultado.returncode == 1:
             estado = "infectado"
+            detalle = "amenaza_detectada"
         else:
             estado = "error"
-        return {"resultado": estado, "firmas": version, "detalle": None}
-    except Exception:
-        return {"resultado": "error", "firmas": "clamav", "detalle": "fallo_escaneo"}
+            error = _detalle_seguro(resultado.stderr or "")
+            detalle = (
+                f"clamscan_codigo_{resultado.returncode}: "
+                f"{error or 'sin_stderr'}"
+            )
+        return {"resultado": estado, "firmas": version, "detalle": detalle}
+    except Exception as exc:
+        mensaje = _detalle_seguro(str(exc)) or "sin_detalle"
+        detalle = f"{type(exc).__name__}: {mensaje}"
+        return {"resultado": "error", "firmas": "clamav", "detalle": detalle[:280]}
 
 
 @app.function(image=imagen_scan, cpu=1, memory=4096, timeout=600)

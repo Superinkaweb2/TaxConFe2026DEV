@@ -79,6 +79,16 @@ function etiquetaEstadoArchivo(estado: string): string {
   return etiquetas[estado] ?? estado;
 }
 
+function textoMotivoArchivo(motivo: string | null): string | null {
+  if (!motivo) return null;
+  const motivos: Record<string, string> = {
+    fallo_escaneo: "No se pudo escanear el archivo",
+    extraccion: "No se pudo extraer el texto",
+    antivirus: "El antivirus bloqueó el archivo",
+  };
+  return motivos[motivo] ?? null;
+}
+
 const PREGUNTAS_SUGERIDAS = [
   "¿Qué acredita la ficha verde de prueba?",
   "¿Qué postura permite incluir la poda imaginaria en la ficha verde de prueba?",
@@ -1824,6 +1834,14 @@ function AsistentePanel() {
                     <span className="font-semibold">
                       {etiquetaEstadoArchivo(archivo.estado)}
                     </span>
+                    {textoMotivoArchivo(archivo.motivo) ? (
+                      <span
+                        data-testid="archivo-motivo"
+                        className="font-normal"
+                      >
+                        {textoMotivoArchivo(archivo.motivo)}
+                      </span>
+                    ) : null}
                   </span>
                 ))}
               </div>
