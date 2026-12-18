@@ -51,6 +51,20 @@ class Settings(BaseSettings):
     storage_backend: str = "local"
     storage_local_dir: str = "data/uploads"
 
+    # Fase C — archivos privados del asistente. El backend `modal_volume` es el
+    # de la demo; `local` para desarrollo y `fake` para las pruebas. Detrás de
+    # AlmacenamientoArchivos, así que cambiarlo no toca la API.
+    archivos_storage_backend: str = "modal_volume"
+    archivos_modal_volume: str = "tax-con-fe-archivos"
+    archivos_local_dir: str = "data/archivos_privados"
+    archivos_max_bytes: int = 100 * 1024 * 1024  # 100 MB; camino a 1 GB después del piloto
+    archivos_retencion_dias: int = 30
+    archivos_limite_por_usuario_hora: int = 20
+    archivos_scan_backend: str = "modal"       # modal | fake
+    archivos_scan_function: str = "escanear_archivo"
+    archivos_zip_max_descomprimido: int = 200 * 1024 * 1024
+    archivos_zip_max_entradas: int = 5000
+
     # Tasa de IGV para invariantes de importacion; no es norma legal embebida.
     igv_rate: Decimal = Decimal("0.18")
 

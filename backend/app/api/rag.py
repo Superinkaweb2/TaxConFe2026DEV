@@ -22,13 +22,16 @@ from app.api.auth import (
 from app.api.conversaciones import ensure_chat_access, titulo_inicial
 from app.core.db import rag_engine, rag_session
 from app.core.rbac import ROL_ADMIN, ROL_ESPECIALISTA, ROL_REVISOR, CurrentUser
+from app.rag.privado import ArchivosContexto
 from app.rag.providers import crear_embedding_provider, crear_llm_provider
 from app.rag.retrieve import NIVEL_ETIQUETAS
 from app.rag.service import ProveedoresRAG, responder
 
 router = APIRouter(tags=["rag"])
 logger = logging.getLogger(__name__)
-# El catálogo de fuentes y el calentamiento siguen reservados a roles internos.
+# El catálogo de fuentes sigue reservado a roles internos. El calentamiento no:
+# cualquier usuario autenticado que abra el asistente (incluido el cliente)
+# calienta la GPU, sin tocar scaledown ni costos.
 ROLES_CORPUS = (ROL_ADMIN, ROL_ESPECIALISTA, ROL_REVISOR)
 
 
@@ -36,6 +39,7 @@ class ChatRequest(BaseModel):
     pregunta: str = Field(min_length=1, max_length=1000)
     fecha_referencia: date | None = None
     conversacion_id: UUID | None = None
+    archivo_ids: list[UUID] | None = None
 
     @field_validator("pregunta")
     @classmethod
@@ -75,6 +79,7 @@ async def _auditar_consulta(
     resultado: dict,
     modelo: str,
     conversacion_id: UUID | None,
+    archivo_ids: tuple[UUID, ...] = (),
 ) -> tuple[UUID, UUID]:
     """Inserta conversación si falta, consulta y bitácora en una transacción."""
     consulta_id = uuid4()
@@ -140,11 +145,12 @@ async def _auditar_consulta(
                     INSERT INTO consulta_ia (
                         id, empresa_id, usuario_id, conversacion_id, pregunta,
                         respuesta, chunk_ids, abstuvo, conflicto, modelo, modo,
-                        motivo_modo
+                        motivo_modo, archivo_ids
                     ) VALUES (
                         :id, :empresa_id, :usuario_id, :conversacion_id,
                         :pregunta, CAST(:respuesta AS jsonb), :chunk_ids,
-                        :abstuvo, :conflicto, :modelo, :modo, :motivo_modo
+                        :abstuvo, :conflicto, :modelo, :modo, :motivo_modo,
+                        :archivo_ids
                     )
                     """
                 ),
@@ -161,6 +167,7 @@ async def _auditar_consulta(
                     "modelo": modelo,
                     "modo": resultado["modo"],
                     "motivo_modo": resultado["motivo_modo"],
+                    "archivo_ids": list(archivo_ids),
                 },
             )
             await session.execute(
@@ -244,11 +251,42 @@ async def consultar_chat(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Conversación no encontrada.",
             )
+    archivos: ArchivosContexto | None = None
+    archivo_ids: tuple[UUID, ...] = ()
+    if payload.conversacion_id is not None:
+        filas = await session.scalars(
+            text(
+                """
+                SELECT id FROM archivo_subido
+                WHERE empresa_id = :empresa_id AND owner_id = :owner_id
+                  AND conversacion_id = :conversacion_id AND estado = 'listo'
+                ORDER BY creado_en, id
+                """
+            ),
+            {
+                "empresa_id": empresa_id,
+                "owner_id": user.id,
+                "conversacion_id": payload.conversacion_id,
+            },
+        )
+        ids = [UUID(str(valor)) for valor in filas.all()]
+        if payload.archivo_ids is not None:
+            permitidos = set(payload.archivo_ids)
+            ids = [identificador for identificador in ids if identificador in permitidos]
+        if ids:
+            archivo_ids = tuple(ids)
+            archivos = ArchivosContexto(
+                empresa_id=empresa_id,
+                owner_id=user.id,
+                conversacion_id=payload.conversacion_id,
+                upload_ids=archivo_ids,
+            )
     resultado = await responder(
         payload.pregunta,
         payload.fecha_referencia,
         proveedores,
         rag_engine,
+        archivos=archivos,
     )
     try:
         consulta_id, conversacion_id = await _auditar_consulta(
@@ -259,6 +297,7 @@ async def consultar_chat(
             resultado,
             proveedores.llm.model,
             payload.conversacion_id,
+            archivo_ids,
         )
     except HTTPException:
         raise
@@ -279,7 +318,7 @@ async def consultar_chat(
 
 @router.post("/asistente/calentar")
 async def calentar_asistente(
-    _user: CurrentUser = Depends(require_role(*ROLES_CORPUS)),
+    _user: CurrentUser = Depends(get_current_user),
     proveedores: ProveedoresRAG = Depends(get_rag_providers),
 ) -> dict:
     calentar = getattr(proveedores.llm, "_calentar", None)

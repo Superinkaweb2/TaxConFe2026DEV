@@ -118,6 +118,9 @@ os.environ["LOCAL_LOGIN_ENABLED"] = "true"
 # Las pruebas no dependen de red salvo las de retrieval web, que la activan
 # explícitamente y sustituyen las descargas por dobles locales.
 os.environ["WEB_RETRIEVAL_ENABLED"] = "false"
+# Fase C: las pruebas usan almacenamiento y antivirus falsos; nunca Modal.
+os.environ["ARCHIVOS_STORAGE_BACKEND"] = "fake"
+os.environ["ARCHIVOS_SCAN_BACKEND"] = "fake"
 
 
 async def _crear_base_si_falta() -> None:

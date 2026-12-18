@@ -54,6 +54,31 @@ type Mensaje =
   | { id: string; rol: "asistente"; respuesta: RespuestaAsistente }
   | { id: string; rol: "error"; texto: string; reintentar?: string };
 
+type ArchivoAdjunto = {
+  id: string;
+  estado: string;
+  extension: string;
+  size_bytes: number;
+  nombre_original: string | null;
+  motivo: string | null;
+  conversacion_id: string;
+};
+
+const LIMITE_ARCHIVO_BYTES = 100 * 1024 * 1024;
+const ESTADOS_ARCHIVO_FINAL = ["listo", "bloqueado", "error"];
+
+function etiquetaEstadoArchivo(estado: string): string {
+  const etiquetas: Record<string, string> = {
+    subido: "Subido",
+    escaneando: "Escaneando…",
+    limpio: "Limpio",
+    bloqueado: "Bloqueado por antivirus",
+    listo: "Listo para consultar",
+    error: "Error al procesar",
+  };
+  return etiquetas[estado] ?? estado;
+}
+
 const PREGUNTAS_SUGERIDAS = [
   "¿Qué acredita la ficha verde de prueba?",
   "¿Qué postura permite incluir la poda imaginaria en la ficha verde de prueba?",
@@ -646,6 +671,10 @@ function AsistentePanel() {
 
   const [mensajes, setMensajes] = useState<Mensaje[]>([]);
   const [pregunta, setPregunta] = useState("");
+  const [archivos, setArchivos] = useState<ArchivoAdjunto[]>([]);
+  const [subiendoArchivo, setSubiendoArchivo] = useState(false);
+  const [errorArchivo, setErrorArchivo] = useState<string | null>(null);
+  const archivoInputRef = useRef<HTMLInputElement | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [calentando, setCalentando] = useState(true);
   const [estadoEspera, setEstadoEspera] = useState<string | null>(null);
@@ -681,6 +710,9 @@ function AsistentePanel() {
   const puedeUsar =
     empresa !== null && puedeUsarAsistente(empresa.roles);
   const puedeEvaluar = empresa !== null && esEspecialista(empresa.roles);
+  const puedeAdjuntar =
+    empresa !== null &&
+    empresa.roles.some((rol) => rol === "cliente" || rol === "especialista");
   const puedeVerFuentes =
     empresa !== null &&
     empresa.roles.some((rol) =>
@@ -693,7 +725,9 @@ function AsistentePanel() {
   }
 
   useEffect(() => {
-    if (empresa === null || !puedeVerFuentes) return;
+    // Calienta al abrir el asistente para cualquier rol con acceso al chat,
+    // incluido el cliente. Las fuentes del corpus siguen ocultas para él.
+    if (empresa === null || !puedeUsar) return;
     const token = getToken();
     if (!token) return;
     void apiFetch("/asistente/calentar", {
@@ -702,7 +736,7 @@ function AsistentePanel() {
     }).catch(() => {
       // Calentamiento best-effort: no bloquea la pantalla.
     });
-  }, [empresa, puedeVerFuentes]);
+  }, [empresa, puedeUsar]);
 
   useEffect(() => {
     let guardado: string | null = null;
@@ -931,6 +965,81 @@ function AsistentePanel() {
       });
   }
 
+  async function cargarArchivosDe(conversacionId: string) {
+    const token = getToken();
+    if (!token) return;
+    try {
+      const datos = await pedir<ArchivoAdjunto[]>(
+        `/empresas/${empresaId}/archivos?conversacion_id=${conversacionId}`,
+        token,
+      );
+      setArchivos(datos);
+    } catch {
+      setArchivos([]);
+    }
+  }
+
+  async function adjuntarArchivo(archivo: File) {
+    setErrorArchivo(null);
+    if (archivo.size > LIMITE_ARCHIVO_BYTES) {
+      setErrorArchivo("El archivo supera el límite de 100 MB.");
+      return;
+    }
+    const token = getToken();
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+    setSubiendoArchivo(true);
+    try {
+      const cuerpo = new FormData();
+      cuerpo.set("archivo", archivo);
+      if (conversacionActivaId) {
+        cuerpo.set("conversacion_id", conversacionActivaId);
+      }
+      const response = await apiFetch(`/empresas/${empresaId}/archivos`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: cuerpo,
+      });
+      if (!response.ok) {
+        throw new ApiError(
+          response.status,
+          (await leerDetalleError(response)) ?? "No se pudo subir el archivo.",
+        );
+      }
+      const dato = (await response.json()) as ArchivoAdjunto;
+      if (dato.id) {
+        if (dato.conversacion_id && dato.conversacion_id !== conversacionActivaId) {
+          setConversacionActivaId(dato.conversacion_id);
+        }
+        setArchivos((prev) => [...prev.filter((item) => item.id !== dato.id), dato]);
+        let estadoActual = dato.estado;
+        for (
+          let intento = 0;
+          intento < 30 && !ESTADOS_ARCHIVO_FINAL.includes(estadoActual);
+          intento += 1
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          const estado = await pedir<ArchivoAdjunto>(`/archivos/${dato.id}`, token);
+          estadoActual = estado.estado;
+          setArchivos((prev) =>
+            prev.map((item) => (item.id === estado.id ? estado : item)),
+          );
+        }
+      }
+    } catch (err) {
+      setErrorArchivo(
+        err instanceof ApiError
+          ? err.message
+          : "No se pudo adjuntar el archivo. Inténtalo de nuevo.",
+      );
+    } finally {
+      setSubiendoArchivo(false);
+      if (archivoInputRef.current) archivoInputRef.current.value = "";
+    }
+  }
+
   async function abrirConversacion(conversacion: Conversacion) {
     if (enviando || cargandoMensajes) return;
     const token = getToken();
@@ -958,6 +1067,7 @@ function AsistentePanel() {
       setMensajes(mapearMensajesGuardados(data.items));
       setMensajesCargados(data.items.length);
       setTotalMensajes(data.total);
+      void cargarArchivosDe(conversacion.id);
     } catch (err) {
       if (controller.signal.aborted) return;
       if (err instanceof DOMException && err.name === "AbortError") return;
@@ -1094,6 +1204,8 @@ function AsistentePanel() {
     if (enviando || cargandoMensajes) return;
     mensajesSolicitudRef.current?.abort();
     setConversacionActivaId(null);
+    setArchivos([]);
+    setErrorArchivo(null);
     setMensajes([]);
     setMensajesError(null);
     setTotalMensajes(0);
@@ -1179,6 +1291,12 @@ function AsistentePanel() {
           const cuerpo: Record<string, unknown> = { pregunta: limpio };
           if (conversacionActivaId) {
             cuerpo.conversacion_id = conversacionActivaId;
+          }
+          const archivosListos = archivos
+            .filter((item) => item.estado === "listo")
+            .map((item) => item.id);
+          if (archivosListos.length > 0) {
+            cuerpo.archivo_ids = archivosListos;
           }
           response = await apiFetch(`/empresas/${empresaId}/chat`, {
             method: "POST",
@@ -1450,7 +1568,7 @@ function AsistentePanel() {
           </div>
         </header>
 
-        {calentando && puedeVerFuentes ? (
+        {calentando && puedeUsar ? (
           <div
             role="status"
             data-testid="calentando"
@@ -1663,6 +1781,58 @@ function AsistentePanel() {
                 {enviando ? "Consultando..." : "Consultar"}
               </button>
             </div>
+            {puedeAdjuntar ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="adjuntos">
+                <input
+                  ref={archivoInputRef}
+                  type="file"
+                  accept=".pdf,.docx,.xlsx,.txt,.csv"
+                  className="hidden"
+                  data-testid="archivo-input"
+                  onChange={(event) => {
+                    const seleccionado = event.target.files?.[0];
+                    if (seleccionado) void adjuntarArchivo(seleccionado);
+                  }}
+                />
+                <button
+                  type="button"
+                  data-testid="adjuntar-archivo"
+                  disabled={subiendoArchivo || enviando}
+                  onClick={() => archivoInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {subiendoArchivo ? "Subiendo…" : "Adjuntar archivo"}
+                </button>
+                <span className="text-xs text-zinc-500">
+                  PDF, DOCX, XLSX, TXT o CSV · máximo 100 MB · solo en esta conversación
+                </span>
+                {archivos.map((archivo) => (
+                  <span
+                    key={archivo.id}
+                    data-testid="archivo-adjunto"
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${
+                      archivo.estado === "bloqueado" || archivo.estado === "error"
+                        ? "border-red-200 bg-red-50 text-red-700"
+                        : archivo.estado === "listo"
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                          : "border-sky-200 bg-sky-50 text-sky-800"
+                    }`}
+                  >
+                    <span className="max-w-40 truncate">
+                      {archivo.nombre_original ?? `documento${archivo.extension}`}
+                    </span>
+                    <span className="font-semibold">
+                      {etiquetaEstadoArchivo(archivo.estado)}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {errorArchivo ? (
+              <p role="alert" data-testid="error-archivo" className="mt-2 text-xs text-red-600">
+                {errorArchivo}
+              </p>
+            ) : null}
             <p id="aviso-asistente" className="mt-2 text-xs leading-5 text-zinc-500">
               El asistente solo lee fuentes. Toda respuesta es un borrador que
               requiere revisión humana; no presenta declaraciones, no paga y no

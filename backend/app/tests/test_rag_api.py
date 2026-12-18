@@ -318,6 +318,23 @@ def test_chat_api_rbac_auditoria_abstencion_y_modelo_caido() -> None:
                 )
                 assert cliente_fuentes.status_code == 403
                 assert (await client.get("/corpus/fuentes")).status_code == 401
+
+                # El calentamiento no depende del rol: el cliente también
+                # calienta la GPU al abrir el asistente. El catálogo de fuentes
+                # sigue siendo el único endpoint restringido a roles internos.
+                calentar_cliente = await client.post(
+                    "/asistente/calentar", headers=_headers(cliente)
+                )
+                assert calentar_cliente.status_code == 200, calentar_cliente.text
+                assert calentar_cliente.json() == {
+                    "ok": True,
+                    "estado": "calentando",
+                }
+                calentar_revisor = await client.post(
+                    "/asistente/calentar", headers=_headers(revisor)
+                )
+                assert calentar_revisor.status_code == 200, calentar_revisor.text
+                assert (await client.post("/asistente/calentar")).status_code == 401
         finally:
             app.dependency_overrides.clear()
             await _limpiar(owner)

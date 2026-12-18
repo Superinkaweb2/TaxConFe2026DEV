@@ -11,6 +11,8 @@ node_modules/
 *.log
 logs/
 data/
+backend/data/
+backend/data/archivos_privados/
 pgdata/
 miniodata/
 .pytest_cache/

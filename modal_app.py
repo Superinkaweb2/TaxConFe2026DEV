@@ -143,6 +143,109 @@ imagen_llm = (
 app = modal.App(NOMBRE_APP)
 secreto = modal.Secret.from_name(NOMBRE_SECRETO)
 
+# Fase C — un único Modal Volume privado para archivos del asistente. Se crea
+# con create_if_missing en el despliegue; la API y el escaneo comparten la
+# misma nombre. No hay R2, Redis ni URLs públicas.
+NOMBRE_VOLUMEN_ARCHIVOS = os.environ.get(
+    "MODAL_ARCHIVOS_VOLUME", "tax-con-fe-archivos"
+)
+vol_archivos = modal.Volume.from_name(
+    NOMBRE_VOLUMEN_ARCHIVOS, create_if_missing=True
+)
+
+# ClamAV dentro de la imagen y firmas horneadas en el build. El contenedor de
+# escaneo tiene 4 GiB de RAM (3-4 GiB recomendados por ClamAV para cargar
+# firmas) y se lanza con `.spawn()` desde la API, nunca dentro del request.
+imagen_scan = (
+    modal.Image.debian_slim(python_version="3.12")
+    .apt_install("clamav", "freshclam")
+    .run_commands("freshclam || true")
+)
+
+
+@app.function(
+    image=imagen_scan,
+    volumes={"/archivos": vol_archivos},
+    cpu=1,
+    memory=4096,
+    timeout=600,
+)
+def escanear_archivo(clave: str) -> dict:
+    """Escanea con ClamAV un objeto del Volume; devuelve solo ids y estados."""
+    import subprocess
+    from pathlib import Path
+
+    destino = Path("/archivos")
+    ruta = (destino / Path(clave).name).resolve()
+    if ruta.parent != destino:
+        return {"resultado": "error", "firmas": "clamav", "detalle": "clave_invalida"}
+    try:
+        version = subprocess.run(
+            ["clamscan", "--version"], capture_output=True, text=True, timeout=60
+        ).stdout.strip()
+        resultado = subprocess.run(
+            ["clamscan", "--no-summary", "--infected", str(ruta)],
+            capture_output=True,
+            text=True,
+            timeout=480,
+        )
+        if resultado.returncode == 0:
+            estado = "limpio"
+        elif resultado.returncode == 1:
+            estado = "infectado"
+        else:
+            estado = "error"
+        return {"resultado": estado, "firmas": version, "detalle": None}
+    except Exception:
+        return {"resultado": "error", "firmas": "clamav", "detalle": "fallo_escaneo"}
+
+
+@app.function(image=imagen_scan, cpu=1, memory=4096, timeout=600)
+def probar_clamav() -> dict:
+    """Escanea EICAR y texto limpio desde memoria, sin archivos locales."""
+    import json
+    import subprocess
+    import time
+
+    inicio_total = time.perf_counter()
+    version = subprocess.run(
+        ["clamscan", "--version"], capture_output=True, text=True, timeout=60
+    ).stdout.strip()
+    eicar = (
+        "X5O!P%@AP[4"
+        + r"\PZX54(P^)7CC)7}$"
+        + "EICAR-STANDARD-"
+        + "ANTIVIRUS-TEST-FILE!"
+        + "$H+H*"
+    ).encode("ascii")
+    muestras = {
+        "eicar": eicar,
+        "texto_limpio": b"Texto limpio para comprobar el antivirus en Modal.",
+    }
+    salida = {"firmas": version, "muestras": {}}
+    for nombre, contenido in muestras.items():
+        inicio = time.perf_counter()
+        resultado = subprocess.run(
+            ["clamscan", "--no-summary", "--infected", "-"],
+            input=contenido,
+            capture_output=True,
+            timeout=480,
+        )
+        if resultado.returncode not in (0, 1):
+            detalle = resultado.stderr.decode("utf-8", errors="replace").strip()
+            raise RuntimeError(
+                f"clamscan fallo para {nombre} (codigo {resultado.returncode}): {detalle}"
+            )
+        estado = "infectado" if resultado.returncode == 1 else "limpio"
+        salida["muestras"][nombre] = {
+            "resultado": estado,
+            "bloqueado": estado == "infectado",
+            "segundos": round(time.perf_counter() - inicio, 3),
+        }
+    salida["total_segundos"] = round(time.perf_counter() - inicio_total, 3)
+    print(json.dumps(salida, ensure_ascii=False))
+    return salida
+
 
 @app.cls(
     image=imagen_llm,
@@ -338,6 +441,7 @@ class Llm:
     timeout=300,
     scaledown_window=API_SCALEDOWN_WINDOW,
     max_containers=API_MAX_CONTAINERS,
+    volumes={"/archivos": vol_archivos},
 )
 @modal.asgi_app()
 def api():

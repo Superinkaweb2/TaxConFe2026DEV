@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.rag.providers.base import EmbeddingProvider, ProveedorError
 
 NIVEL_ETIQUETAS = {
+    0: "Documento propio · no oficial",
     1: "Norma vigente",
     2: "Informe u oficio SUNAT",
     3: "RTF de observancia obligatoria",
@@ -45,6 +46,8 @@ class Fragmento:
     similitud: float | None
     coincidencia_lexica: bool
     origen: str = "corpus"
+    # Solo para fragmentos del archivo del chat: tablas leídas con pandas.
+    datos: dict | None = None
 
 
 @dataclass(frozen=True)

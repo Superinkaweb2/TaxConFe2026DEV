@@ -1,6 +1,7 @@
 """Servicio RAG: recupera corpus y web, genera, valida o responde extractivo."""
 
 import asyncio
+import json
 import logging
 import math
 import re
@@ -22,7 +23,9 @@ from app.rag.providers.base import (
     ProveedorRespuestaInvalidaError,
     ProveedorTimeoutError,
 )
+from app.archivos import tablas
 from app.rag.normalizador import Normalizacion, normalizar_consulta
+from app.rag.privado import ArchivosContexto, recuperar_privado
 from app.rag.retrieve import (
     Fragmento,
     NIVEL_ETIQUETAS,
@@ -96,7 +99,11 @@ def _abstencion(motivo: str) -> dict:
 
 
 def _etiqueta_fuente(fragmento: Fragmento) -> str | None:
-    return "Fuente web · no verificada" if fragmento.origen == "web" else None
+    if fragmento.origen == "web":
+        return "Fuente web · no verificada"
+    if fragmento.origen == "archivo":
+        return "Documento propio · no oficial"
+    return None
 
 
 def _fragmento_resumen(fragmento: Fragmento) -> dict:
@@ -369,6 +376,7 @@ def _combinar_recuperaciones(
     web: Recuperacion | None,
     pregunta: str,
     fecha: date,
+    privada: Recuperacion | None = None,
 ) -> tuple[Recuperacion, bool]:
     """Combina hasta ocho fragmentos y reasigna F1..F8 sin colisiones."""
     temporal = es_pregunta_temporal(pregunta)
@@ -396,6 +404,13 @@ def _combinar_recuperaciones(
                 ordenados.append(locales[indice])
             if indice < len(remotos):
                 ordenados.append(remotos[indice])
+
+    # §9.7: el documento propio de esta conversación se considera primero,
+    # sin desplazar por completo las fuentes oficiales.
+    propios = list(privada.fragmentos) if privada is not None else []
+    if propios:
+        reserva = min(3, len(propios))
+        ordenados = propios[:reserva] + ordenados[: max(0, 8 - reserva)]
 
     seleccionados = [
         replace(fragmento, fragmento_id=f"F{indice}")
@@ -627,12 +642,47 @@ def _respuesta_confirmacion(normalizacion: Normalizacion) -> dict:
     }
 
 
+async def _calcular_tabla(
+    pregunta: str, privada: Recuperacion | None, llm: LLMProvider
+) -> dict | None:
+    """El LLM propone JSON; pandas ejecuta. Nunca se evalúa código del modelo."""
+    if privada is None or not tablas.es_pregunta_tabla(pregunta):
+        return None
+    esquemas = [
+        fragmento.datos
+        for fragmento in privada.fragmentos
+        if fragmento.datos and fragmento.datos.get("columnas")
+    ]
+    if not esquemas:
+        return None
+    try:
+        spec = await llm.generate(
+            tablas.SISTEMA_SPEC,
+            tablas.payload_spec(pregunta, esquemas),
+            tablas.TABLA_SPEC_SCHEMA,
+        )
+    except Exception:
+        return None
+    columnas = list(
+        dict.fromkeys(
+            columna
+            for esquema in esquemas
+            for columna in esquema.get("columnas", [])
+        )
+    )
+    operaciones, error = tablas.validar_spec(spec, columnas)
+    if error:
+        return {"error": error}
+    return tablas.ejecutar_spec(esquemas[0], operaciones)
+
+
 async def responder(
     pregunta: str,
     fecha_referencia: date | None = None,
     proveedores: ProveedoresRAG | None = None,
     engine: AsyncEngine | None = None,
     min_similarity: float | None = None,
+    archivos: ArchivosContexto | None = None,
 ) -> dict:
     """Normaliza la consulta, consulta fuentes en paralelo y valida las citas."""
     normalizacion = normalizar_consulta(pregunta)
@@ -645,6 +695,7 @@ async def responder(
         proveedores,
         engine,
         min_similarity,
+        archivos,
     )
     resultado["normalizacion"] = normalizacion.como_dict()
     return resultado
@@ -656,6 +707,7 @@ async def _responder_normalizado(
     proveedores: ProveedoresRAG | None = None,
     engine: AsyncEngine | None = None,
     min_similarity: float | None = None,
+    archivos: ArchivosContexto | None = None,
 ) -> dict:
     """Flujo RAG con el texto ya normalizado; no vuelve a normalizar."""
     fecha = fecha_referencia or date.today()
@@ -676,39 +728,59 @@ async def _responder_normalizado(
     )
     motor_propio = engine is None
     engine = engine or create_async_engine(settings.database_url_rag)
-    try:
-        recuperacion_corpus, recuperacion_web = await asyncio.gather(
-            recuperar(
-                engine,
-                pregunta,
-                fecha,
-                proveedores.embeddings,
-                min_similarity,
-            ),
-            _recuperar_web_si_habilitada(
-                pregunta,
-                fecha,
-                permitir_respuesta_directa=False,
-            ),
+    tareas = [
+        recuperar(
+            engine,
+            pregunta,
+            fecha,
+            proveedores.embeddings,
+            min_similarity,
+        ),
+        _recuperar_web_si_habilitada(
+            pregunta,
+            fecha,
+            permitir_respuesta_directa=False,
+        ),
+    ]
+    if archivos is not None:
+        tareas.append(
+            recuperar_privado(
+                engine, pregunta, proveedores.embeddings, archivos
+            )
         )
+    try:
+        resultados = await asyncio.gather(*tareas)
     finally:
         if motor_propio:
             await engine.dispose()
+    recuperacion_corpus, recuperacion_web = resultados[0], resultados[1]
+    recuperacion_privada = resultados[2] if len(resultados) > 2 else None
 
     if recuperacion_web is not None and recuperacion_web.respuesta_directa:
         return _respuesta_directa_web(recuperacion_web.respuesta_directa)
 
     recuperacion, temporal = _combinar_recuperaciones(
-        recuperacion_corpus, recuperacion_web, pregunta, fecha
+        recuperacion_corpus, recuperacion_web, pregunta, fecha, recuperacion_privada
     )
+    calculo: dict | None = None
     if recuperacion.motivo_abstencion:
         resultado = _abstencion(recuperacion.motivo_abstencion)
     else:
         fragmentos = recuperacion.fragmentos
+        pregunta_para_generar = pregunta
+        calculo = await _calcular_tabla(
+            pregunta, recuperacion_privada, proveedores.llm
+        )
+        if calculo is not None:
+            pregunta_para_generar = (
+                f"{pregunta}\n\nRESULTADO_CALCULADO_POR_CODIGO "
+                f"(no lo recalcules; solo redacta): "
+                f"{json.dumps(calculo, ensure_ascii=False, default=str)}"
+            )
         try:
             resultado = await asyncio.wait_for(
                 _responder_con_fragmentos(
-                    pregunta,
+                    pregunta_para_generar,
                     fragmentos,
                     recuperacion.conflicto,
                     proveedores.llm,
@@ -721,6 +793,8 @@ async def _responder_normalizado(
             resultado = _extractivo(
                 fragmentos, "MODELO_TIMEOUT", recuperacion.conflicto
             )
+    if calculo is not None:
+        resultado["calculo_tabla"] = calculo
 
     # Si la intención de enlace existía pero no hubo coincidencia clara, el
     # flujo normal tiene prioridad; solo se conserva la abstención específica

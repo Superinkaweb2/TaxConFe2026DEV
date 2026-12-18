@@ -107,6 +107,16 @@ async def _set_local_usuario_id(
     await session.execute(text(f"SET LOCAL app.usuario_id = '{usuario_id}'"))
 
 
+async def _set_local_rol(session: AsyncSession, rol: str) -> None:
+    """Fija el rol de la request para la RLS de la cola de revisión.
+
+    Solo se aceptan valores de la enumeración de roles; el resto se neutraliza.
+    """
+    permitidos = {"admin", "especialista", "revisor", "cliente", "superadmin"}
+    valor = rol if rol in permitidos else ""
+    await session.execute(text(f"SET LOCAL app.rol = '{valor}'"))
+
+
 async def _membresias_de_usuario(
     session: AsyncSession, usuario_id: UUID, empresa_ids: list[UUID]
 ) -> list[Membership]:
