@@ -156,7 +156,8 @@ def upgrade() -> None:
             postgresql.TSVECTOR(),
             sa.Computed(
                 "to_tsvector('spanish'::regconfig, "
-                "public.immutable_unaccent(coalesce(texto, '')))"
+                "public.immutable_unaccent(coalesce(texto, '')))",
+                persisted=True,
             ),
             nullable=True,
         ),
