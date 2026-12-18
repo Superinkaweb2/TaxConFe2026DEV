@@ -245,6 +245,65 @@ def escanear_archivo(clave: str) -> dict:
         return {"resultado": "error", "firmas": "clamav", "detalle": detalle[:280]}
 
 
+@app.function(
+    image=imagen_scan,
+    volumes={"/archivos": vol_archivos},
+    cpu=1,
+    memory=4096,
+    timeout=600,
+)
+def probar_volumen() -> dict:
+    """Prueba real: escribe texto limpio y EICAR en el Volume, escanea y borra."""
+    import json
+    import time
+    from uuid import uuid4
+
+    eicar = (
+        "X5O!P%@AP[4"
+        + r"\PZX54(P^)7CC)7}$"
+        + "EICAR-STANDARD-"
+        + "ANTIVIRUS-TEST-FILE!"
+        + "$H+H*"
+    ).encode("ascii")
+    muestras = {
+        "texto_limpio": b"Texto limpio para comprobar el escaneo en Modal.",
+        "eicar": eicar,
+    }
+    claves = {
+        "texto_limpio": f"{uuid4()}.txt",
+        "eicar": f"{uuid4()}.txt",
+    }
+    destino = Path("/archivos")
+    salida: dict = {"resultados": {}}
+    try:
+        for nombre, contenido in muestras.items():
+            (destino / claves[nombre]).write_bytes(contenido)
+        vol_archivos.commit()
+        for nombre, clave in claves.items():
+            inicio = time.perf_counter()
+            resultado = escanear_archivo.remote(clave)
+            salida["resultados"][nombre] = {
+                "clave": clave,
+                **resultado,
+                "bloqueado": resultado.get("resultado") == "infectado",
+                "segundos": round(time.perf_counter() - inicio, 3),
+            }
+    finally:
+        restantes = []
+        for clave in claves.values():
+            ruta = destino / clave
+            try:
+                ruta.unlink()
+            except FileNotFoundError:
+                pass
+            if ruta.exists():
+                restantes.append(clave)
+        vol_archivos.commit()
+        salida["limpieza"] = {"archivos_restantes": restantes}
+    print(json.dumps(salida, ensure_ascii=False))
+    return salida
+
+
 @app.function(image=imagen_scan, cpu=1, memory=4096, timeout=600)
 def probar_clamav() -> dict:
     """Escanea EICAR y texto limpio desde memoria, sin archivos locales."""
