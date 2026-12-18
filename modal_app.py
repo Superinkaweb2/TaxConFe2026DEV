@@ -158,8 +158,24 @@ vol_archivos = modal.Volume.from_name(
 # firmas) y se lanza con `.spawn()` desde la API, nunca dentro del request.
 imagen_scan = (
     modal.Image.debian_slim(python_version="3.12")
-    .apt_install("clamav", "freshclam")
-    .run_commands("freshclam || true")
+    # En Debian, freshclam viene en `clamav-freshclam` (no existe un paquete
+    # llamado `freshclam`). `ca-certificates` permite descargar por HTTPS.
+    .apt_install("clamav", "clamav-freshclam", "ca-certificates")
+    .run_commands(
+        # Descarga las firmas durante el build. Si los servidores públicos de
+        # definiciones están ocupados (código > 1), reintenta con espera.
+        # Código 0 (actualizado) o 1 (ya al día) se consideran éxito. El build
+        # solo falla si al final no quedó ninguna base de firmas en disco.
+        "for i in 1 2 3 4 5; do "
+        "freshclam; rc=$?; "
+        'if [ "$rc" -le 1 ]; then echo "freshclam OK (codigo $rc)"; break; fi; '
+        'echo "freshclam fallo (codigo $rc), intento $i; esperando 15s"; '
+        "sleep 15; "
+        "done; "
+        "ls -la /var/lib/clamav/; "
+        "test -s /var/lib/clamav/main.cvd -o -s /var/lib/clamav/main.cld "
+        "-o -s /var/lib/clamav/daily.cvd -o -s /var/lib/clamav/daily.cld"
+    )
 )
 
 
